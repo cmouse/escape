@@ -1,0 +1,267 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Loads a world pack and applies its rules. Knows nothing about any particular game."""
+import copy
+import json
+import random
+import re
+from pathlib import Path
+
+FORMAT = 1
+VERBS = {"take", "use", "combine", "enter"}
+LOCATIONS = {"world", "inventory", "gone"}
+REQUIRED_TEXTS = ["title", "intro", "resume", "finished", "default.use", "default.take", "default.combine",
+                  "default.enter", "default.wait", "default.gone"]
+STATE_IN_TEXT = re.compile(r"\{(\w+)\.(\w+)\}")
+
+
+class WorldError(Exception):
+    """The world pack is broken. The message says where."""
+
+
+class World:
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.data = self._json("world.json")
+        self.texts = self._json("texts.en.json")
+        self.sprites = self._json("images/sprites.json")
+        self.objects = self.data.get("objects", {})
+        self.views = self.data.get("views", {})
+        self._check()
+
+    def _json(self, name):
+        try:
+            return json.loads((self.folder / name).read_text("utf-8"))
+        except (OSError, ValueError) as err:
+            raise WorldError(f"{self.folder / name}: {err}") from err
+
+    # ---- checking -------------------------------------------------------
+
+    def _check(self):
+        if self.data.get("format") != FORMAT:
+            raise WorldError(f"world.json: format must be {FORMAT}, found {self.data.get('format')!r}")
+        problems = []
+
+        def need(ok, message):
+            if not ok:
+                problems.append(message)
+
+        def need_placeholders(template, where):
+            for path in STATE_IN_TEXT.findall(template):
+                self._check_condition({".".join(path): None}, where, need)
+
+        need(self.data.get("start") in self.views, "start: no such view")
+        need(len(self.data.get("size", [])) == 2, "size: needs a width and a height")
+        need(isinstance(self.data.get("rules"), list), "rules: missing")
+        for name in REQUIRED_TEXTS:
+            need(name in self.texts, f"no text {name}")
+        for name, text in self.texts.items():
+            need_placeholders(text, f"text {name}")
+        carried = {effect["move"] for kind in ("rules", "triggers") for rule in self.data.get(kind) or []
+                   for effect in rule.get("then", []) if effect.get("to") == "inventory" and "move" in effect}
+        for name, view in self.views.items():
+            need(view.get("background") in self.sprites, f"view {name}: missing background image")
+            for key in ("left", "right", "back"):
+                need(view.get(key) is None or view[key] in self.views, f"view {name}: {key} leads to no view")
+        for picture in self.sprites:
+            need((self.folder / "images" / f"{picture}.png").is_file(), f"images: {picture}.png is missing")
+        for name, obj in self.objects.items():
+            need(name.isascii() and len(name) <= 64, f"object {name}: use at most 64 plain ASCII characters")
+            need(f"name.{name}" in self.texts, f"object {name}: no text name.{name}")
+            need(obj.get("location", "world") in LOCATIONS, f"object {name}: bad location")
+            need("icon" not in obj or obj["icon"] in self.sprites, f"object {name}: missing icon image")
+            need("icon" in obj or (name not in carried and obj.get("location") != "inventory"), f"object {name}: needs an icon")
+            self._check_condition(obj.get("visible_if"), f"object {name}", need)
+            for show in obj.get("show", []):
+                need(show.get("view") in self.views, f"object {name}: shown in unknown view")
+                for variant in show.get("images", []):
+                    self._check_condition(variant.get("if"), f"object {name}", need)
+                    for frame in variant.get("frames", []):
+                        for picture in self._pictures(name, frame, need):
+                            need(picture in self.sprites, f"object {name}: missing image {picture}")
+                for variant in show.get("click", []):
+                    self._check_condition(variant.get("if"), f"object {name}", need)
+                    need(variant.get("do") in VERBS or variant.get("goto") in self.views, f"object {name}: bad click")
+                    need(variant.get("do") != "enter" or variant.get("digits") in list("123456789"), f"object {name}: enter needs digits from 1 to 9")
+        for path, choices in self.data.get("random", {}).items():
+            self._check_condition({path: None}, "random", need)
+            need(isinstance(choices, list) and choices, f"random {path}: needs a list of choices")
+        for kind in ("rules", "triggers"):
+            for i, rule in enumerate(self.data.get(kind) or []):
+                where = f"{kind}[{i}]"
+                if kind == "rules":
+                    need(rule.get("do") in VERBS, f"{where}: unknown manipulation")
+                    need(rule.get("object") in self.objects, f"{where}: unknown object")
+                    need("target" not in rule or rule["target"] in self.objects, f"{where}: unknown target")
+                self._check_condition(rule.get("if"), where, need)
+                need_placeholders(rule.get("value", ""), where)
+                need("say" not in rule or rule["say"] in self.texts, f"{where}: no text {rule.get('say')}")
+                for effect in rule.get("then", []):
+                    path = effect.get("set") or effect.get("add")
+                    if path:
+                        self._check_condition({path: None}, where, need)
+                        need("to" in effect if "set" in effect else len(effect.get("wrap", [])) == 2, f"{where}: incomplete effect")
+                    elif "move" in effect:
+                        need(effect["move"] in self.objects and effect.get("to") in LOCATIONS, f"{where}: bad move")
+                    else:
+                        need(effect.get("finish") is True, f"{where}: unknown effect")
+        if problems:
+            raise WorldError("world.json has problems:\n  " + "\n  ".join(problems))
+
+    def _pictures(self, name, frame, need):
+        """Every image name that a frame such as dots_{n} can stand for, as far as the pack shows."""
+        own = self.objects[name].get("state", {})
+        names = [frame]
+        for key in re.findall(r"\{(\w+)\}", frame):
+            need(key in own, f"object {name}: image {frame} uses unknown state {key}")
+            values = set(self.data.get("random", {}).get(f"{name}.{key}", [own.get(key)]))
+            for kind in ("rules", "triggers"):
+                for effect in (e for rule in self.data.get(kind) or [] for e in rule.get("then", [])):
+                    if effect.get("set") == f"{name}.{key}":
+                        values.add(effect.get("to"))
+                    elif effect.get("add") == f"{name}.{key}" and len(effect.get("wrap", [])) == 2:
+                        values.update(range(effect["wrap"][0], effect["wrap"][1] + 1))
+            names = [n.replace(f"{{{key}}}", str(v)) for n in names for v in values]
+        return names
+
+    def _check_condition(self, condition, where, need):
+        paths = list(condition or {}) + [v["same_as"] for v in (condition or {}).values() if isinstance(v, dict)]
+        for path in paths:
+            name, _, key = path.partition(".")
+            known = name in self.objects and (key == "location" or key in self.objects[name].get("state", {}))
+            need(known, f"{where}: unknown state {path}")
+
+    # ---- state ----------------------------------------------------------
+
+    def new_state(self, rng=None):
+        """A fresh world. Values listed under "random" are rolled anew for each playthrough."""
+        rng = rng or random.SystemRandom()
+        state = {name: {**copy.deepcopy(obj.get("state", {})), "location": obj.get("location", "world")}
+                 for name, obj in self.objects.items()}
+        for path, choices in self.data.get("random", {}).items():
+            name, _, key = path.partition(".")
+            state[name][key] = rng.choice(choices)
+        return {"objects": state, "finished": False}
+
+    @staticmethod
+    def _value(path, state):
+        name, _, key = path.partition(".")
+        return state["objects"][name][key]
+
+    def _fill(self, template, state):
+        """Replace {object.key} with that value, so texts and codes can follow the random values."""
+        return STATE_IN_TEXT.sub(lambda m: str(self._value(m[0][1:-1], state)), template)
+
+    def _holds(self, condition, state):
+        """True when every state in the condition has the wanted value, or the same value as another state."""
+        for path, wanted in (condition or {}).items():
+            if isinstance(wanted, dict):
+                wanted = self._value(wanted["same_as"], state)
+            if self._value(path, state) != wanted:
+                return False
+        return True
+
+    def _pick(self, variants, state):
+        return next((v for v in variants if self._holds(v.get("if"), state)), None)
+
+    # ---- what the player can see ----------------------------------------
+
+    def _present(self, name, state, url):
+        """The browser's view of one object, or None while the player cannot see it."""
+        obj, own = self.objects[name], state["objects"][name]
+        if own["location"] == "gone":
+            return None
+        seen = {"name": self.texts[f"name.{name}"], "location": own["location"]}
+        if own["location"] == "inventory":
+            seen["icon"] = url(obj["icon"])
+            return seen
+        if not self._holds(obj.get("visible_if"), state):
+            return None
+        seen["show"] = []
+        for show in obj.get("show", []):
+            out = {"view": show["view"], "z": show.get("z", 0)}
+            image = self._pick(show.get("images", []), state)
+            if image and image.get("frames"):
+                frames = [f.format(**own) for f in image["frames"]]
+                box = self.sprites[frames[0]]
+                out["image"] = {"frames": [url(f) for f in frames], "x": box["x"], "y": box["y"], "ms": image.get("ms", 200)}
+            click = self._pick(show.get("click", [{"do": "use"}]), state)
+            if show.get("area") and click:
+                out["area"] = show["area"]
+                out["click"] = {k: click[k] for k in ("do", "goto", "digits") if k in click}
+            if len(out) > 2:
+                seen["show"].append(out)
+        return seen if seen["show"] else None
+
+    def visible(self, state, url):
+        """Returns (objects, views): all that the player can see or walk to right now, and nothing more."""
+        objects = {name: self._present(name, state, url) for name in self.objects}
+        doors = {}
+        for obj in objects.values():
+            for show in (obj or {}).get("show", []):
+                if "goto" in show.get("click", {}):
+                    doors.setdefault(show["view"], []).append(show["click"]["goto"])
+        reached, todo = set(), [self.data["start"]]
+        while todo:
+            view = todo.pop()
+            if view not in reached:
+                reached.add(view)
+                todo += [self.views[view][k] for k in ("left", "right", "back") if self.views[view].get(k)] + doors.get(view, [])
+        for name, obj in list(objects.items()):
+            if obj and "show" in obj:
+                obj["show"] = [show for show in obj["show"] if show["view"] in reached]
+            if not obj or obj.get("show") == []:
+                del objects[name]
+        views = {name: {**view, "background": url(view["background"]), "name": self.texts.get(f"view.{name}", name)}
+                 for name, view in self.views.items() if name in reached}
+        return objects, views
+
+    # ---- manipulations --------------------------------------------------
+
+    def act(self, state, action):
+        """Apply one manipulation to state. Returns (ok, text)."""
+        verb, name, target = action.get("do"), action.get("object"), action.get("target")
+        reachable, _ = self.visible(state, lambda name: name)
+        if verb not in VERBS or name not in reachable or (verb == "combine" and target not in reachable):
+            return False, self.texts["default.gone"]
+        if verb == "combine" and reachable[name]["location"] != "inventory":
+            return False, self.texts["default.gone"]
+        for rule in self.data["rules"]:
+            if rule["do"] == verb and rule["object"] == name and rule.get("target") == (target if verb == "combine" else None) \
+                    and ("value" not in rule or self._fill(rule["value"], state) == action.get("value")) and self._holds(rule.get("if"), state):
+                self._apply(rule, state)
+                said = [self._fill(self.texts[rule["say"]], state)] if "say" in rule else []
+                return True, " ".join(said + self._run_triggers(state))
+        if verb == "use":
+            return True, self._fill(self.texts.get(f"look.{name}", self.texts["default.use"]), state)
+        return False, self.texts[f"default.{verb}"]
+
+    def _apply(self, rule, state):
+        for effect in rule.get("then", []):
+            if "move" in effect:
+                state["objects"][effect["move"]]["location"] = effect["to"]
+            elif "finish" in effect:
+                state["finished"] = True
+            else:
+                name, _, key = (effect.get("set") or effect["add"]).partition(".")
+                own = state["objects"][name]
+                if "set" in effect:
+                    own[key] = effect["to"]
+                else:
+                    low, high = effect["wrap"]
+                    own[key] = (own[key] + effect.get("by", 1) - low) % (high - low + 1) + low
+
+    def _run_triggers(self, state):
+        """Triggers fire when their condition becomes true, whatever caused it."""
+        said = []
+        for _ in range(10):
+            for trigger in self.data.get("triggers", []):
+                before = json.dumps(state)
+                if self._holds(trigger.get("if"), state):
+                    self._apply(trigger, state)
+                    if json.dumps(state) != before:
+                        if "say" in trigger:
+                            said.append(self._fill(self.texts[trigger["say"]], state))
+                        break
+            else:
+                break
+        return said

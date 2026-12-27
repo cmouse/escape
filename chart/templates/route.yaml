@@ -1,0 +1,34 @@
+{{- with .Values.route }}
+{{- if .enabled }}
+{{- $name := required "Set route.gateway.name to your Istio gateway" .gateway.name }}
+{{- $namespace := required "Set route.gateway.namespace to the gateway's namespace" .gateway.namespace }}
+{{- if eq .kind "VirtualService" }}
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ $.Release.Name }}
+spec:
+  hosts: [{{ .host | quote }}]
+  gateways: ["{{ $namespace }}/{{ $name }}"]
+  http:
+    - route:
+        - destination:
+            host: {{ $.Release.Name }}.{{ $.Release.Namespace }}.svc.cluster.local
+            port: {number: {{ $.Values.service.port }}}
+{{- else if eq .kind "HTTPRoute" }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $.Release.Name }}
+spec:
+  hostnames: [{{ .host | quote }}]
+  parentRefs:
+    - {name: {{ $name }}, namespace: {{ $namespace }}}
+  rules:
+    - backendRefs:
+        - {name: {{ $.Release.Name }}, port: {{ $.Values.service.port }}}
+{{- else }}
+{{- fail "route.kind must be VirtualService or HTTPRoute" }}
+{{- end }}
+{{- end }}
+{{- end }}

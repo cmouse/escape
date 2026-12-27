@@ -1,0 +1,73 @@
+{{- $world := required "Set world.name to the folder of your world pack" .Values.world.name }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: &labels
+    app.kubernetes.io/name: escape
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  # The game state is one SQLite file in the pod, so there can be only one pod.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # Waits until the world pack is on the volume. New packs are copied in through this container.
+        - name: world
+          image: &image "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c"]
+          args:
+            - |
+              while {{ if .Values.world.upload }}true{{ else }}[ ! -f "/worlds/$WORLD/world.json" ]{{ end }}; do
+                echo "Waiting for the world pack in /worlds/$WORLD"; sleep 5
+              done
+          env:
+            - {name: WORLD, value: {{ $world | quote }}}
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: worlds, mountPath: /worlds}
+      containers:
+        - name: escape
+          image: *image
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - {name: ESCAPE_WORLD, value: "/worlds/{{ $world }}"}
+            - {name: ESCAPE_DATABASE, value: /data/playthroughs.sqlite3}
+            - {name: ESCAPE_SOURCE_URL, value: {{ .Values.sourceUrl | quote }}}
+            - {name: ESCAPE_HTTPS, value: {{ .Values.https | quote }}}
+            - {name: ESCAPE_PROXIES, value: {{ .Values.proxies | quote }}}
+          ports:
+            - {name: http, containerPort: 8000}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext: *locked
+          volumeMounts:
+            - {name: worlds, mountPath: /worlds, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: worlds
+          persistentVolumeClaim:
+            claimName: {{ .Values.world.existingClaim | default (printf "%s-worlds" .Release.Name) }}
+        # Temporary on purpose: playthroughs end when the pod is replaced.
+        - {name: data, emptyDir: {sizeLimit: 256Mi}}
+        - {name: tmp, emptyDir: {}}

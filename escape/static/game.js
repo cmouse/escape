@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Draws the world the server describes and sends back what the player does to it.
+const $ = id => document.getElementById(id);
+const canvas = $('view'), ctx = canvas.getContext('2d');
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+let game;                 // what /api/start returned
+let world = {};           // the objects the player can see
+let revision = 0;
+let view, held = null;    // current view, selected inventory object
+let queue = [], sending = false, restarting = false;
+let finished = false;
+
+// ---- pictures ---------------------------------------------------------
+
+const pictures = new Map();
+function picture(url) {
+  if (!pictures.has(url)) {
+    const img = new Image();
+    pictures.set(url, img);
+    img.onload = draw;
+    img.onerror = () => setTimeout(() => pictures.delete(url), 2000);
+    img.src = url;
+  }
+  return pictures.get(url);
+}
+
+/** Everything visible in the current view, lowest first. */
+const shown = () => Object.entries(world)
+  .flatMap(([id, o]) => (o.show || []).filter(s => s.view === view).map(s => ({ id, name: o.name, ...s })))
+  .sort((a, b) => a.z - b.z);
+
+let lastFrame = '';
+function draw() {
+  if (!game) return;
+  const layers = [{ frames: [game.views[view].background], x: 0, y: 0 }, ...shown().filter(s => s.image).map(s => s.image)];
+  const now = calm.matches ? 0 : performance.now();
+  const list = layers.map(l => [picture(l.frames[l.frames.length > 1 ? Math.floor(now / l.ms) % l.frames.length : 0]), l.x, l.y]);
+  // Load all frames of a loop at once, so it does not flicker the first time round.
+  layers.forEach(l => l.frames.forEach(picture));
+  const ready = list.filter(([img]) => img.complete && img.naturalWidth);
+  // Keep the old picture until every layer of the new one has arrived.
+  if (ready.length < list.length) return;
+  const frame = JSON.stringify(list.map(([img, x, y]) => [img.src, x, y]));
+  if (frame === lastFrame) return;
+  lastFrame = frame;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (const [img, x, y] of list) ctx.drawImage(img, x, y);
+}
+setInterval(draw, 80);
+
+// ---- the page around the picture --------------------------------------
+
+function say(text) { if (text) $('msg').textContent = text; }
+
+function refresh() {
+  if (held && world[held]?.location !== 'inventory') { held = null; label(''); }
+  if (!game.views[view]) view = game.start;
+  const [w, h] = game.size, v = game.views[view];
+  const spots = shown().filter(s => s.area).map(s => {
+    const xs = s.area.map(p => p[0]), ys = s.area.map(p => p[1]);
+    const x = Math.min(...xs), y = Math.min(...ys), sw = Math.max(...xs) - x, sh = Math.max(...ys) - y;
+    const b = button(`${view} ${s.id} ${x},${y}`, s.name, 'spot', () => click(s));
+    b.style.cssText = `left:${x / w * 100}%;top:${y / h * 100}%;width:${sw / w * 100}%;height:${sh / h * 100}%`;
+    b.style.setProperty('--shape', `polygon(${s.area.map(([px, py]) => `${(px - x) / sw * 100}% ${(py - y) / sh * 100}%`)})`);
+    b.onpointerenter = b.onfocus = () => label(s.name);
+    b.onpointerleave = b.onblur = () => label('');
+    return b;
+  });
+  const nav = [['left', '<'], ['right', '>'], ['back', 'Back']].filter(([side]) => v[side]).map(([side, sign]) => {
+    const b = button(`nav ${side}`, `${side === 'back' ? 'Back to' : 'Turn to'} ${game.views[v[side]].name}`, `nav ${side}`, () => go(v[side]));
+    b.textContent = sign;
+    return b;
+  });
+  if (finished) {
+    const b = button('again', 'Play again', 'nav start', restart);
+    b.textContent = 'Play again';
+    b.style.top = '44%';
+    place($('spots'), [b]);
+  } else place($('spots'), [...spots, ...nav]);
+  place($('inv'), finished ? [] : Object.entries(world).filter(([, o]) => o.location === 'inventory').map(([id, o]) => {
+    const b = button(`inv ${id}`, o.name, '', () => { held = held === id ? null : id; refresh(); label(''); say(held ? `You hold the ${o.name}. Click something to use it there.` : `You put the ${o.name} away.`); });
+    b.title = o.name;
+    b.setAttribute('aria-pressed', String(held === id));
+    if (!b.firstChild) b.append(Object.assign(new Image(), { src: o.icon, alt: '' }));
+    return b;
+  }));
+  draw();
+}
+
+/** Makes a button, or updates the one with this key. A button replaced during a press would lose the click. */
+const buttons = new Map();
+function button(key, name, cls, onclick) {
+  const b = buttons.get(key) || document.createElement('button');
+  buttons.set(key, b);
+  b.type = 'button'; b.className = cls; b.onclick = onclick;
+  b.setAttribute('aria-label', name);
+  return b;
+}
+
+/** Puts exactly these buttons in the box and leaves those already in the right place untouched. */
+function place(box, list) {
+  for (const old of [...box.children]) if (!list.includes(old)) old.remove();
+  list.forEach((b, i) => { if (box.children[i] !== b) box.insertBefore(b, box.children[i] || null); });
+}
+
+function label(name) {
+  $('label').textContent = !name ? '' : held ? `Use ${world[held].name} on ${name}` : name;
+}
+
+function go(to) {
+  view = to;
+  try { localStorage.setItem('view', to); } catch { /* remembering the view is optional */ }
+  canvas.classList.remove('cut'); void canvas.offsetWidth; canvas.classList.add('cut');
+  label('');
+  refresh();
+}
+
+// ---- manipulations ----------------------------------------------------
+
+async function click(s) {
+  if (held) return act({ do: 'combine', object: held, target: s.id });
+  if (s.click.goto) return go(s.click.goto);
+  if (s.click.do !== 'enter') return act({ do: s.click.do, object: s.id });
+  const value = await askDigits(s.name, Number(s.click.digits));
+  if (value) act({ do: 'enter', object: s.id, value });
+}
+
+function askDigits(name, count) {
+  const box = $('lock'), values = Array(count).fill(0);
+  $('lock-name').textContent = name[0].toUpperCase() + name.slice(1);
+  $('dials').replaceChildren(...values.map((_, i) => {
+    const dial = document.createElement('div'), out = document.createElement('output');
+    dial.className = 'dial';
+    out.textContent = '0';
+    const turn = by => () => { values[i] = (values[i] + by + 10) % 10; out.textContent = values[i]; };
+    const up = button(`up ${i}`, `Dial ${i + 1} up`, '', turn(1)), down = button(`down ${i}`, `Dial ${i + 1} down`, '', turn(-1));
+    up.textContent = '+'; down.textContent = '-';
+    dial.append(up, out, down);
+    return dial;
+  }));
+  box.returnValue = 'cancel';
+  box.showModal();
+  return new Promise(done => { box.onclose = () => done(box.returnValue === 'ok' ? values.join('') : null); });
+}
+
+function act(action) {
+  // getRandomValues also works on plain http, where randomUUID does not.
+  const id = [...crypto.getRandomValues(new Uint8Array(12))].map(n => n.toString(16).padStart(2, '0')).join('');
+  queue.push({ id, ...action });
+  send();
+}
+
+// ---- talking to the server --------------------------------------------
+
+const pause = seconds => new Promise(done => setTimeout(done, seconds * 1000));
+
+/** POSTs JSON. Waits and tries again when told to slow down or when the connection fails. */
+async function post(path, body) {
+  for (let tries = 0; ; tries++) {
+    let answer, data;
+    try {
+      answer = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      data = await answer.json();
+    } catch {
+      say('The connection is lost. Trying again...');
+      await pause(Math.min(10, 2 ** tries));
+      continue;
+    }
+    if (answer.ok) return data;
+    if (answer.status === 429 || answer.status >= 500) {
+      const wait = data.wait ?? Math.min(10, 2 ** tries);
+      if (wait > 3) say(`${data.error} Trying again in ${wait < 90 ? `${Math.ceil(wait)} seconds` : `${Math.ceil(wait / 60)} minutes`}.`);
+      await pause(wait);
+      continue;
+    }
+    throw Object.assign(new Error(data.error), { status: answer.status });
+  }
+}
+
+/** One request at a time. Clicks made meanwhile wait in the queue and travel together. */
+async function send() {
+  if (sending) return;
+  sending = true;
+  document.body.classList.add('busy');
+  try {
+    while (queue.length || restarting) {
+      if (restarting) {
+        update(await post('api/restart', {}));
+        // Whatever was clicked before the new game arrived belonged to the old one.
+        queue = [];
+        restarting = false;
+        held = null;
+        go(game.start);
+        say(game.texts.intro);
+        continue;
+      }
+      const batch = queue.slice(0, game.limits.actions);
+      const answer = await post('api/exchange', { since: revision, actions: batch });
+      queue = queue.slice(batch.length);
+      update(answer);
+      if (restarting) continue;
+      say(answer.results.at(-1)?.say);
+      if (finished) end();
+    }
+  } catch (err) {
+    queue = [];
+    restarting = false;
+    if (err.status === 401) location.reload();
+    else say(`Something went wrong: ${err.message}`);
+  } finally {
+    sending = false;
+    document.body.classList.remove('busy');
+  }
+}
+
+function update(answer) {
+  if (answer.world) { world = answer.world; game.views = answer.views; finished = answer.finished; }
+  for (const c of answer.changes || []) {
+    if (c.views) game.views = c.views;
+    else if ('finished' in c) finished = c.finished;
+    else if (c.set) world[c.object] = c.set;
+    else delete world[c.object];
+  }
+  revision = answer.revision;
+  refresh();
+}
+
+function end() {
+  queue = [];
+  label('');
+  say(game.texts.finished);
+}
+
+function restart() { restarting = true; send(); }
+
+// Restart needs a second click within three seconds.
+let sure = 0;
+$('b-restart').onclick = e => {
+  const b = e.currentTarget;
+  clearTimeout(sure);
+  if (b.dataset.sure) { delete b.dataset.sure; b.textContent = 'Restart'; restart(); return; }
+  b.dataset.sure = '1'; b.textContent = 'Sure?';
+  sure = setTimeout(() => { delete b.dataset.sure; b.textContent = 'Restart'; }, 3000);
+};
+let showing = 0;
+$('b-show').onclick = () => {
+  $('spots').classList.add('show');
+  clearTimeout(showing);
+  showing = setTimeout(() => $('spots').classList.remove('show'), 1500);
+};
+
+try {
+  game = await post('api/start', {});
+  document.title = game.texts.title;
+  document.querySelector('h1').textContent = game.texts.title;
+  [canvas.width, canvas.height] = game.size;
+  if (game.source) { $('source').hidden = false; $('source').firstChild.href = game.source; }
+  let saved;
+  try { saved = localStorage.getItem('view'); } catch { /* fine without it */ }
+  view = game.revision && game.views[saved] ? saved : game.start;
+  update(game);
+  say(game.revision ? game.texts.resume : game.texts.intro);
+  if (finished) end();
+} catch (err) {
+  say(`The game could not start: ${err.message}`);
+}

@@ -1,0 +1,25 @@
+# Tests the framework and, on main, publishes its container image to ghcr.io.
+name: image
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -m unittest
+      - name: Build
+        run: |
+          version=$(sed -n 's/^appVersion: "\(.*\)"/\1/p' chart/Chart.yaml)
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:$version" >> "$GITHUB_ENV"
+          docker build -t "ghcr.io/${GITHUB_REPOSITORY,,}:$version" .
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"

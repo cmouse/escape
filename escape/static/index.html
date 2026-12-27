@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Escape</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="monitor">
+  <h1 class="sr">Escape</h1>
+  <div id="screen">
+    <canvas id="view" width="320" height="200" aria-hidden="true"></canvas>
+    <div id="spots"></div>
+    <div id="label" aria-hidden="true"></div>
+  </div>
+  <div id="panel">
+    <p id="msg" role="status" aria-live="polite"></p>
+    <div id="inv" aria-label="Inventory"></div>
+    <div id="tools">
+      <button id="b-show" type="button">Show</button>
+      <button id="b-restart" type="button">Restart</button>
+    </div>
+  </div>
+</main>
+<dialog id="lock" aria-labelledby="lock-name">
+  <form method="dialog">
+    <h2 id="lock-name"></h2>
+    <div id="dials"></div>
+    <div class="row"><button value="ok">Try it</button><button value="cancel" formnovalidate>Leave it</button></div>
+  </form>
+</dialog>
+<p id="source" hidden><a>Source code of the game framework (AGPL)</a></p>
+<noscript>This game needs JavaScript.</noscript>
+<script src="game.js" type="module"></script>
+</body>
+</html>

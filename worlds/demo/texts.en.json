@@ -1,0 +1,23 @@
+{
+  "title": "Demo room",
+  "intro": "A plain room with a box, a door and a picture.",
+  "resume": "You are still in the demo room.",
+  "finished": "You leave the demo room.",
+  "view.room": "Room",
+  "default.use": "Nothing happens.",
+  "default.take": "You can't take that.",
+  "default.combine": "Those don't fit together.",
+  "default.enter": "The lock stays shut.",
+  "default.wait": "The lock has jammed. Wait a minute.",
+  "default.gone": "It isn't there any more.",
+  "name.dots": "picture",
+  "name.box": "box",
+  "name.key": "key",
+  "name.door": "door",
+  "look.dots": "Someone has painted {dots.n} squares.",
+  "look.box": "An open box.",
+  "look.door": "The door is locked.",
+  "box.open": "The box opens.",
+  "key.take": "You take the key.",
+  "door.open": "The door unlocks."
+}

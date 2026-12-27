@@ -1,0 +1,34 @@
+image:
+  repository: ghcr.io/cmouse/escape
+  tag: ""                 # the chart's appVersion when empty
+  pullPolicy: Always      # a push to main replaces the image of the same version
+
+world:
+  name: ""                # required: folder on the volume that holds the world pack
+  upload: false           # true keeps the pod waiting, so a new pack can be copied in
+  existingClaim: ""       # use this claim instead of creating one
+  size: 1Gi
+  storageClass: ""        # the cluster's default when empty
+
+# Where players can get the framework's source code. The AGPL requires this for modified versions.
+sourceUrl: https://github.com/cmouse/escape
+
+https: true               # players use HTTPS, so the cookie is marked as secure
+# How many proxies in front add to X-Forwarded-For. Apache and the Istio gateway make 2.
+proxies: 2
+
+service:
+  type: ClusterIP
+  port: 80
+
+route:
+  enabled: true
+  kind: VirtualService    # or HTTPRoute, when the gateway uses the Kubernetes Gateway API
+  host: escape.cmouse.fi
+  gateway:
+    name: ""              # required
+    namespace: ""         # required
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}

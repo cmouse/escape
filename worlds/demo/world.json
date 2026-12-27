@@ -1,0 +1,250 @@
+{
+  "format": 1,
+  "size": [
+    320,
+    200
+  ],
+  "start": "room",
+  "views": {
+    "room": {
+      "background": "bg_room"
+    }
+  },
+  "random": {
+    "dots.n": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ]
+  },
+  "objects": {
+    "dots": {
+      "state": {
+        "n": 0
+      },
+      "show": [
+        {
+          "view": "room",
+          "area": [
+            [
+              230,
+              40
+            ],
+            [
+              280,
+              40
+            ],
+            [
+              280,
+              90
+            ],
+            [
+              230,
+              90
+            ]
+          ],
+          "images": [
+            {
+              "frames": [
+                "dots_{n}"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "box": {
+      "state": {
+        "open": false
+      },
+      "show": [
+        {
+          "view": "room",
+          "area": [
+            [
+              40,
+              115
+            ],
+            [
+              90,
+              115
+            ],
+            [
+              90,
+              150
+            ],
+            [
+              40,
+              150
+            ]
+          ],
+          "click": [
+            {
+              "if": {
+                "box.open": false
+              },
+              "do": "enter",
+              "digits": "1"
+            },
+            {
+              "do": "use"
+            }
+          ],
+          "images": [
+            {
+              "if": {
+                "box.open": true
+              },
+              "frames": [
+                "box_open"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "key": {
+      "icon": "icon_key",
+      "visible_if": {
+        "box.open": true
+      },
+      "show": [
+        {
+          "view": "room",
+          "z": 1,
+          "area": [
+            [
+              55,
+              108
+            ],
+            [
+              75,
+              108
+            ],
+            [
+              75,
+              120
+            ],
+            [
+              55,
+              120
+            ]
+          ],
+          "click": [
+            {
+              "do": "take"
+            }
+          ],
+          "images": [
+            {
+              "frames": [
+                "key"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "door": {
+      "state": {
+        "open": false
+      },
+      "show": [
+        {
+          "view": "room",
+          "area": [
+            [
+              120,
+              60
+            ],
+            [
+              200,
+              60
+            ],
+            [
+              200,
+              150
+            ],
+            [
+              120,
+              150
+            ]
+          ],
+          "images": [
+            {
+              "if": {
+                "door.open": true
+              },
+              "frames": [
+                "door_open"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "rules": [
+    {
+      "do": "enter",
+      "object": "box",
+      "if": {
+        "box.open": false
+      },
+      "value": "{dots.n}",
+      "then": [
+        {
+          "set": "box.open",
+          "to": true
+        }
+      ],
+      "say": "box.open"
+    },
+    {
+      "do": "take",
+      "object": "key",
+      "then": [
+        {
+          "move": "key",
+          "to": "inventory"
+        }
+      ],
+      "say": "key.take"
+    },
+    {
+      "do": "combine",
+      "object": "key",
+      "target": "door",
+      "then": [
+        {
+          "set": "door.open",
+          "to": true
+        },
+        {
+          "move": "key",
+          "to": "gone"
+        }
+      ],
+      "say": "door.open"
+    },
+    {
+      "do": "use",
+      "object": "door",
+      "if": {
+        "door.open": true
+      },
+      "then": [
+        {
+          "finish": true
+        }
+      ]
+    }
+  ],
+  "triggers": []
+}
