@@ -28,8 +28,8 @@ class Refused(Exception):
 
 class App:
     # Rate limits
-    rate = 2.0              # exchanges per second, per playthrough
-    burst = 5
+    rate = 5.0              # actions per second, per playthrough; a request without any counts as one
+    burst = 20
     actions_per_exchange = 10
     wrong_per_minute = 5    # wrong answers per lock
     new_per_hour = 10       # new playthroughs per IP address
@@ -143,7 +143,7 @@ class App:
             row = self.store.find(db, self._token(env))
             if row:
                 state, revision = json.loads(row["state"]), row["revision"]
-                wait = self.store.spend(db, row, self.rate, self.burst)
+                _, wait = self.store.spend(db, row, self.rate, self.burst)
             else:
                 ip = self._ip(env)
                 if self.store.created_lately(db, ip, 3600) >= self.new_per_hour:
@@ -175,9 +175,11 @@ class App:
                 raise Refused(400, "Malformed action.")
         with self.store.transaction() as db:
             row = self._playthrough(db, env)
-            wait = self.store.spend(db, row, self.rate, self.burst)
+            # Actions that were applied before are only repeated for their answer, so they are free.
+            fresh = sum(not self._done(db, row["id"], action) for action in actions)
+            allowed, wait = self.store.spend(db, row, self.rate, self.burst, max(1, fresh))
             if not wait:
-                answer = self._apply(db, row, actions, since)
+                answer = self._apply(db, row, actions, since, allowed)
                 if actions:
                     self.store.touch(db, row["id"])
         # Raised outside the transaction so that the bucket is saved.
@@ -185,17 +187,24 @@ class App:
             raise Refused(429, "Too fast.", wait)
         return answer, [self._cookie(self._token(env))] if actions else []
 
-    def _apply(self, db, row, actions, since):
+    @staticmethod
+    def _done(db, pid, action):
+        return db.execute("SELECT result FROM action WHERE playthrough=? AND id=?", (pid, action["id"])).fetchone()
+
+    def _apply(self, db, row, actions, since, allowed):
         pid, revision, state, results = row["id"], row["revision"], json.loads(row["state"]), []
         begun_in = state["world"]
         for action in actions:
-            done = db.execute("SELECT result FROM action WHERE playthrough=? AND id=?", (pid, action["id"])).fetchone()
+            done = self._done(db, pid, action)
             if done:
                 results.append(json.loads(done["result"]))
                 continue
-            before = self._snapshot(state, 0)
             # Whatever was clicked before the browser heard about the journey was meant for the world left behind.
             left = state["world"] != begun_in
+            if not allowed and not left:
+                break   # over the limit: the browser sends the rest again
+            allowed -= not left
+            before = self._snapshot(state, 0)
             result = {"id": action["id"], **({"ok": False, "say": ""} if left else self._act(db, pid, state, action))}
             after = self._snapshot(state, 0)
             changes = [{"object": name, "set": after["world"].get(name)} for name in {**before["world"], **after["world"]}
@@ -227,7 +236,7 @@ class App:
     def _restart(self, env, body):
         with self.store.transaction() as db:
             row = self._playthrough(db, env)
-            wait = self.store.spend(db, row, self.rate, self.burst)
+            _, wait = self.store.spend(db, row, self.rate, self.burst)
             if not wait:
                 state, revision = self.game.new_state(), row["revision"] + 1
                 db.execute("UPDATE playthrough SET state=?, revision=?, first_revision=? WHERE id=?",

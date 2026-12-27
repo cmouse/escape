@@ -277,7 +277,7 @@ async function send() {
       }
       const batch = queue.slice(0, game.limits.actions);
       const answer = await post('api/exchange', { since: revision, actions: batch });
-      queue = queue.slice(batch.length);
+      queue = queue.slice(answer.results.length);   // over the rate limit, the server leaves some for later
       update(answer);
       if (restarting) continue;
       // Clicks that came too late, after a journey, have nothing to say.

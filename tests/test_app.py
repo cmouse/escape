@@ -213,6 +213,19 @@ class AppTest(unittest.TestCase):
         with mock.patch("time.time", return_value=now + .6):
             self.assertEqual([self.b.post("/api/exchange", {"since": 0})[0] for _ in range(2)], [200, 429])
 
+    def test_actions_over_the_limit_are_left_for_later(self):
+        self.app.rate, self.app.burst = 2, 10
+        self.b.post("/api/start")
+        send = lambda first: self.b.post("/api/exchange", {"since": 0, "actions": [{"id": str(i), "do": "use", "object": "dots"} for i in range(first, first + 8)]})
+        now = time.time()
+        with mock.patch("time.time", return_value=now):
+            self.assertEqual(len(send(0)[1]["results"]), 8)
+            self.assertEqual(len(send(8)[1]["results"]), 2)
+            self.assertEqual(send(10)[0], 429)
+        with mock.patch("time.time", return_value=now + .6):
+            # Seven of these were answered before, and only the eighth is new.
+            self.assertEqual(len(send(3)[1]["results"]), 8)
+
     def test_guessing_is_limited(self):
         self.b.post("/api/start")
         code = self.code()

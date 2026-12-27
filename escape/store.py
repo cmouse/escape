@@ -120,13 +120,13 @@ class Store:
         return token
 
     @staticmethod
-    def spend(db, row, rate, burst):
-        """Take one token from the playthrough's bucket. Returns seconds to wait, 0 when allowed."""
+    def spend(db, row, rate, burst, wanted=1):
+        """Take up to that many tokens from the playthrough's bucket. Returns how many, and the seconds to wait if none."""
         now = time.time()
         tokens = min(burst, row["tokens"] + max(0, now - row["tokens_at"]) * rate)
-        wait = 0 if tokens >= 1 else (1 - tokens) / rate
-        db.execute("UPDATE playthrough SET tokens=?, tokens_at=? WHERE id=?", (tokens if wait else tokens - 1, now, row["id"]))
-        return wait
+        taken = min(wanted, int(tokens))
+        db.execute("UPDATE playthrough SET tokens=?, tokens_at=? WHERE id=?", (tokens - taken, now, row["id"]))
+        return taken, 0 if taken else (1 - tokens) / rate
 
     @staticmethod
     def trim(db, pid, first_revision, actions):

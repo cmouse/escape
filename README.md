@@ -30,7 +30,8 @@ POST /api/exchange
 - `POST /api/start` with `{}` begins a game or resumes the one in the cookie, and returns the whole visible world. `POST /api/restart` begins again.
 - An action `id` is applied once, so a request can safely be repeated.
 - If `since` is unknown, the answer holds the whole visible `world` instead of `changes`.
-- Exchanges are limited to 2 per second with bursts of 5, and new games to 10 per hour for each address. Over the limit the answer is `429` with `Retry-After`, and the browser waits and repeats.
+- A request holds at most 10 actions. They are limited to 5 per second with bursts of 20, and a request without actions counts as one. If the limit allows only some of them, `results` covers the first ones and the browser sends the rest again. If it allows none, the answer is `429` with `Retry-After`, and the browser waits and repeats.
+- New games are limited to 10 per hour for each address.
 - A journey to another world changes everything at once: the answer replaces the objects, the `views` and the `place`.
 - After 5 wrong codes in a minute a lock jams: it refuses every code until the minute has passed.
 - There are no saved games. Each game is kept for 48 hours after the player's last action and then deleted. The browser's cookie holds only a random token and lives equally long.
