@@ -54,7 +54,7 @@ A world pack is a folder of data. `worlds/demo` is a small complete example, and
 - **Objects.** An object has a `state` of named values and a `location`: `world` (the default), `inventory` or `gone`. It needs an `icon` if the player can carry it, and `visible_if` hides it until a condition holds. Each entry in its `show` places it in one view:
   - `"area": [[40, 115], [90, 115], [90, 150]]`: the corners of the clickable shape. `"z"`: which layer it is on; higher ones are in front.
   - `"images"`: a list of `{"if": {...}, "frames": ["box_open"]}`. The first one whose condition holds is drawn. Several frames make a loop, with `"ms"` for each frame.
-  - `"click"`: a list in the same way, `{"do": "use"}` if left out. `{"goto": "desk"}` opens another view, and `{"do": "enter", "digits": "3"}` asks for a code.
+  - `"click"`: a list in the same way, `{"do": "use"}` if left out. `{"goto": "desk"}` opens another view, `{"do": "use", "goto": "desk"}` does both, so that a rule can react to the player going there, and `{"do": "enter", "digits": "3"}` asks for a code.
 - **Rules.** `{"do": "combine", "object": "key", "target": "door", "if": {...}, "then": [...], "say": "door.unlock"}`. The first rule that fits the player's action applies, so put special cases first. `say` names a text.
 - **Texts.** Every object needs `name.OBJECT`. `look.OBJECT` is said when it is clicked and no rule fits. The checker names the general texts that are missing. A game that can finish also needs `finished`.
 - **Size.** `"size": [1280, 800]` sets the resolution, and all coordinates count in those pixels. Every pack can have its own. From 640 pixels wide, pictures are scaled smoothly; smaller ones keep their hard pixels. The frame has the shape 16:10.

@@ -200,7 +200,10 @@ $('screen').addEventListener('click', e => { if (dragged && e.detail) e.stopProp
 
 async function click(s) {
   if (held) return act({ do: 'combine', object: held, target: s.id });
-  if (s.click.goto) return go(s.click.goto);
+  if (s.click.goto) {
+    if (s.click.do) act({ do: s.click.do, object: s.id });
+    return go(s.click.goto);
+  }
   if (s.click.do !== 'enter') return act({ do: s.click.do, object: s.id });
   const value = await askDigits(s.name, Number(s.click.digits));
   if (value) act({ do: 'enter', object: s.id, value });

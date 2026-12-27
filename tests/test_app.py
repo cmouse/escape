@@ -307,6 +307,8 @@ class PackTest(unittest.TestCase):
             "dots_10": lambda d, t: d["random"]["dots.n"].append(10),
             "no text title": lambda d, t: t.pop("title"),
             "enter needs digits": lambda d, t: d["objects"]["box"]["show"][0]["click"][0].pop("digits"),
+            "also open a view": lambda d, t: d["objects"]["box"]["show"][0]["click"][0].update(goto="room"),
+            "bad click": lambda d, t: d["objects"]["box"]["show"][0]["click"][1].update(do="jump", goto="room"),
             "malformed": lambda d, t: d.update(objects=[]),
         }.items():
             with self.assertRaises(WorldError, msg=reason) as caught:

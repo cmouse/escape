@@ -107,7 +107,9 @@ class World:
                             need(picture in self.sprites, f"object {name}: missing image {picture}")
                 for variant in show.get("click", []):
                     self._check_condition(variant.get("if"), f"object {name}", need)
-                    need(variant.get("do") in VERBS or variant.get("goto") in self.views, f"object {name}: bad click")
+                    need({"do", "goto"} & variant.keys() and variant.get("do", "use") in VERBS and ("goto" not in variant or variant["goto"] in self.views),
+                         f"object {name}: bad click")
+                    need(variant.get("do") != "enter" or "goto" not in variant, f"object {name}: enter can't also open a view")
                     need(variant.get("do") != "enter" or variant.get("digits") in list("123456789"), f"object {name}: enter needs digits from 1 to 9")
         for path, choices in self.data.get("random", {}).items():
             self._check_condition({path: None}, "random", need)
