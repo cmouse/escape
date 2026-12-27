@@ -388,6 +388,7 @@ class LeanTest(unittest.TestCase):
                        lambda d, show: show.update(lean={"jump": 1}),
                        lambda d, show: d["views"]["room"].pop("lean"),
                        lambda d, show: d["views"]["room"].update(lean={"steps": 2}),
+                       lambda d, show: d["views"]["room"]["lean"].update(tilt="much"),
                        lambda d, show: d["views"]["room"].update(lean={"steps": 0, "center": [1, 1]})):
             with self.assertRaises(WorldError):
                 self.load(change)

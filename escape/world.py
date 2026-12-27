@@ -87,6 +87,7 @@ class World:
             if "lean" in view:
                 need(view["lean"].get("steps") in range(1, 10), f"view {name}: lean needs steps from 1 to 9")
                 need(self._numbers(view["lean"].get("center"), 2), f"view {name}: lean needs a center")
+                need(self._numbers([view["lean"].get("tilt", 0)], 1), f"view {name}: bad tilt")
         for picture in self.sprites:
             need((self.folder / "images" / f"{picture}.png").is_file(), f"images: {picture}.png is missing")
         for name, obj in self.objects.items():

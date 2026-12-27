@@ -30,11 +30,14 @@ const shown = () => Object.entries(world)
   .flatMap(([id, o]) => (o.show || []).filter(s => s.view === view).map(s => ({ id, name: o.name, ...s })))
   .sort((a, b) => a.z - b.z);
 
-/** How far a layer moves sideways for a lean: the x of a point [x, y] becomes x * a + y * c + e. */
+/** Where a layer goes for a lean: a point [x, y] moves to [x * a + y * c + e, x * b + y * d + f]. */
 function shift(layer, position) {
-  const { slide = 0, stretch = 0, slant = 0, home = 0 } = layer.lean || {}, [cx, cy] = game.views[view].lean?.center || [0, 0];
-  const d = position - home;
-  return { a: 1 + d * stretch, c: d * slant, e: d * (slide - stretch * cx - slant * cy) };
+  const { slide = 0, stretch = 0, slant = 0, home = 0 } = layer.lean || {}, { center: [cx, cy] = [0, 0], tilt = 0 } = game.views[view].lean || {};
+  const by = position - home, a = 1 + by * stretch, c = by * slant, e = by * (slide - stretch * cx - slant * cy);
+  // The head tilts with the lean: leaning right raises the right side. This comes last and is the same for every moving
+  // layer, so that they stay in line with each other.
+  const t = layer.lean ? -position * tilt : 0;
+  return { a, b: t * a, c, d: 1 + t * c, e, f: t * (e - cx) };
 }
 
 let lastFrame = '';
@@ -52,8 +55,8 @@ function draw() {
   if (frame === lastFrame) return;
   lastFrame = frame;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  for (const [img, x, y, { a, c, e }] of list) {
-    ctx.setTransform(a, 0, c, 1, e, 0);
+  for (const [img, x, y, { a, b, c, d, e, f }] of list) {
+    ctx.setTransform(a, b, c, d, e, f);
     ctx.drawImage(img, x, y);
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -69,7 +72,7 @@ function refresh() {
   if (!game.views[view]) view = game.place.start;
   const [w, h] = game.place.size, v = game.views[view];
   const spots = shown().filter(s => s.area && (!s.at || s.at.includes(lean))).map(s => {
-    const { a, c, e } = shift(s, lean), area = s.area.map(([px, py]) => [px * a + py * c + e, py]);
+    const { a, b: skew, c, d, e, f } = shift(s, lean), area = s.area.map(([px, py]) => [px * a + py * c + e, px * skew + py * d + f]);
     const xs = area.map(p => p[0]), ys = area.map(p => p[1]);
     const x = Math.min(...xs), y = Math.min(...ys), sw = Math.max(...xs) - x, sh = Math.max(...ys) - y;
     const b = button(`${view} ${s.id} ${s.area[0]} ${s.at || ''}`, s.name, 'spot', e => {
