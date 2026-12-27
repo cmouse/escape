@@ -71,6 +71,7 @@ spec:
         - name: worlds
           persistentVolumeClaim:
             claimName: {{ .Values.world.existingClaim | default (printf "%s-worlds" .Release.Name) }}
-        # Temporary on purpose: playthroughs end when the pod is replaced.
-        - {name: data, emptyDir: {sizeLimit: 256Mi}}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ (.Values.games | default dict).existingClaim | default (printf "%s-games" .Release.Name) }}
         - {name: tmp, emptyDir: {}}

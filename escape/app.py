@@ -17,7 +17,7 @@ COOKIE = "playthrough"
 MAX_BODY = 16 * 1024
 KEEP_CHANGES = 200    # a browser further behind than this gets the whole world
 KEEP_ACTIONS = 500    # ids remembered to recognise repeated requests
-KEEP_SECONDS = 24 * 3600   # playthroughs are temporary, not saved games
+KEEP_SECONDS = 48 * 3600   # a game is deleted this long after the last action
 
 
 class Refused(Exception):
@@ -36,15 +36,18 @@ class App:
 
     def __init__(self, world_folder, database, source_url="", https=False, proxies=0):
         self.world = World(world_folder)
-        self.store = Store(database)
-        self.store.use_world(hashlib.sha256(json.dumps(self.world.data, sort_keys=True).encode()).hexdigest())
+        self.store = Store(database, KEEP_SECONDS)
         self.source_url, self.https, self.proxies = source_url, https, proxies
         # Image addresses are keyed hashes, so nobody can guess the name of an undiscovered image.
+        # The contents count too: a changed picture gets a new address, and browsers do not show an old copy.
         self.assets, self.urls = {}, {}
         for name in self.world.sprites:
-            key = hmac.new(self.store.asset_secret.encode(), name.encode(), hashlib.sha256).hexdigest()[:24]
-            self.assets[key] = self.world.folder / "images" / f"{name}.png"
+            file = self.world.folder / "images" / f"{name}.png"
+            key = hmac.new(self.store.asset_secret.encode(), name.encode() + b"\0" + file.read_bytes(), hashlib.sha256).hexdigest()[:24]
+            self.assets[key] = file
             self.urls[name] = f"assets/{key}.png"
+        everything = json.dumps([self.world.data, self.world.texts, self.world.sprites, self.urls], sort_keys=True)
+        self.store.use_world(hashlib.sha256(everything.encode()).hexdigest(), self.world.fits)
 
     # ---- requests -------------------------------------------------------
 
@@ -144,17 +147,20 @@ class App:
                 ip = self._ip(env)
                 if self.store.created_lately(db, ip, 3600) >= self.new_per_hour:
                     raise Refused(429, "Too many new games from this address.", 600)
-                self.store.remove_unused(db, KEEP_SECONDS)
                 state, revision = self.world.new_state(), 0
                 token = self.store.create(db, state, ip, self.burst)
-                extra.append(("Set-Cookie", f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict"
-                              + ("; Secure" if self.https else "")))
+                extra.append(self._cookie(token))
         if wait:
             raise Refused(429, "Too fast.", wait)
         data = self.world.data
         texts = {k: self.world.texts[k] for k in ("title", "intro", "resume", "finished")}
         return {**self._snapshot(state, revision), "size": data["size"], "start": data["start"],
                 "texts": texts, "source": self.source_url, "limits": {"actions": self.actions_per_exchange}}, extra
+
+    def _cookie(self, token):
+        """The browser keeps the token exactly as long as the server keeps the game."""
+        return ("Set-Cookie", f"{COOKIE}={token}; Path=/; Max-Age={KEEP_SECONDS}; HttpOnly; SameSite=Strict"
+                + ("; Secure" if self.https else ""))
 
     def _playthrough(self, db, env):
         row = self.store.find(db, self._token(env))
@@ -174,10 +180,12 @@ class App:
             wait = self.store.spend(db, row, self.rate, self.burst)
             if not wait:
                 answer = self._apply(db, row, actions, since)
+                if actions:
+                    self.store.touch(db, row["id"])
         # Raised outside the transaction so that the bucket is saved.
         if wait:
             raise Refused(429, "Too fast.", wait)
-        return answer, []
+        return answer, [self._cookie(self._token(env))] if actions else []
 
     def _apply(self, db, row, actions, since):
         pid, revision, state, results = row["id"], row["revision"], json.loads(row["state"]), []
@@ -224,6 +232,7 @@ class App:
                 db.execute("UPDATE playthrough SET state=?, revision=?, first_revision=? WHERE id=?",
                            (json.dumps(state), revision, revision, row["id"]))
                 self.store.trim(db, row["id"], revision, 0)
+                self.store.touch(db, row["id"])
         if wait:
             raise Refused(429, "Too fast.", wait)
-        return self._snapshot(state, revision), []
+        return self._snapshot(state, revision), [self._cookie(self._token(env))]

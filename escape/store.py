@@ -5,15 +5,16 @@ import hashlib
 import json
 import secrets
 import sqlite3
+import threading
 import time
 
+VERSION = 1     # raise this when SCHEMA changes: games are short-lived, so an older database is simply emptied
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS setting(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS playthrough(
   id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, state TEXT NOT NULL,
   revision INTEGER NOT NULL, first_revision INTEGER NOT NULL,
-  tokens REAL NOT NULL, tokens_at REAL NOT NULL, ip TEXT NOT NULL,
-  created REAL NOT NULL, used REAL NOT NULL);
+  tokens REAL NOT NULL, tokens_at REAL NOT NULL, acted REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS change(
   playthrough INTEGER NOT NULL REFERENCES playthrough(id) ON DELETE CASCADE,
   revision INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(playthrough, revision)) WITHOUT ROWID;
@@ -32,21 +33,49 @@ def _hash(token):
 
 
 class Store:
-    def __init__(self, path):
-        self.path = str(path)
+    def __init__(self, path, keep_seconds):
+        self.path, self.keep_seconds = str(path), keep_seconds
         with self.transaction() as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] != VERSION:
+                for table in ("change", "action", "wrong_answer", "playthrough", "creation", "setting"):
+                    db.execute(f"DROP TABLE IF EXISTS {table}")
+                db.execute(f"PRAGMA user_version={VERSION}")
             for statement in SCHEMA.split(";"):
                 db.execute(statement)
             db.execute("INSERT OR IGNORE INTO setting VALUES('asset_secret', ?)", (secrets.token_hex(16),))
             self.asset_secret = db.execute("SELECT value FROM setting WHERE name='asset_secret'").fetchone()[0]
 
-    def use_world(self, fingerprint):
-        """Drop all playthroughs when the world has changed, because their states no longer fit it."""
+    def use_world(self, fingerprint, fits):
+        """After the world has changed, keep the games whose state still fits it and drop the others."""
         with self.transaction() as db:
             old = db.execute("SELECT value FROM setting WHERE name='world'").fetchone()
-            if not old or old[0] != fingerprint:
-                db.execute("DELETE FROM playthrough")
-                db.execute("INSERT OR REPLACE INTO setting VALUES('world', ?)", (fingerprint,))
+            if old and old[0] == fingerprint:
+                return
+            for row in db.execute("SELECT id, state, revision FROM playthrough").fetchall():
+                if fits(json.loads(row["state"])):
+                    # The same state may look different now, so the browser must fetch the whole world.
+                    db.execute("DELETE FROM change WHERE playthrough=?", (row["id"],))
+                    db.execute("UPDATE playthrough SET revision=revision+1, first_revision=revision+1 WHERE id=?", (row["id"],))
+                else:
+                    db.execute("DELETE FROM playthrough WHERE id=?", (row["id"],))
+            db.execute("INSERT OR REPLACE INTO setting VALUES('world', ?)", (fingerprint,))
+
+    def remove_expired(self):
+        now = time.time()
+        with self.transaction() as db:
+            db.execute("DELETE FROM playthrough WHERE acted <= ?", (now - self.keep_seconds,))
+            db.execute("DELETE FROM creation WHERE at < ?", (now - 3600,))
+
+    def start_cleaning(self, every=600):
+        """Remove expired games in the background, also while nobody plays."""
+        def clean():
+            while True:
+                try:
+                    self.remove_expired()
+                except sqlite3.Error as err:
+                    print(f"Could not remove expired games: {err}", flush=True)
+                time.sleep(every)
+        threading.Thread(target=clean, daemon=True).start()
 
     @contextlib.contextmanager
     def transaction(self):
@@ -55,6 +84,7 @@ class Store:
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA secure_delete=ON")
             db.execute("BEGIN IMMEDIATE")
             yield db
             db.execute("COMMIT")
@@ -65,9 +95,16 @@ class Store:
         finally:
             db.close()
 
+    def find(self, db, token):
+        if not token:
+            return None
+        return db.execute("SELECT * FROM playthrough WHERE token_hash=? AND acted > ?",
+                          (_hash(token), time.time() - self.keep_seconds)).fetchone()
+
     @staticmethod
-    def find(db, token):
-        return db.execute("SELECT * FROM playthrough WHERE token_hash=?", (_hash(token),)).fetchone() if token else None
+    def touch(db, pid):
+        """The player acted, so the game's remaining life starts again."""
+        db.execute("UPDATE playthrough SET acted=? WHERE id=?", (time.time(), pid))
 
     @staticmethod
     def created_lately(db, ip, seconds):
@@ -78,8 +115,8 @@ class Store:
     def create(db, state, ip, burst):
         token, now = secrets.token_urlsafe(24), time.time()
         db.execute("INSERT INTO creation VALUES(?,?)", (ip, now))
-        db.execute("INSERT INTO playthrough(token_hash,state,revision,first_revision,tokens,tokens_at,ip,created,used)"
-                   " VALUES(?,?,0,0,?,?,?,?,?)", (_hash(token), json.dumps(state), burst, now, ip, now, now))
+        db.execute("INSERT INTO playthrough(token_hash,state,revision,first_revision,tokens,tokens_at,acted)"
+                   " VALUES(?,?,0,0,?,?,?)", (_hash(token), json.dumps(state), burst, now, now))
         return token
 
     @staticmethod
@@ -88,8 +125,7 @@ class Store:
         now = time.time()
         tokens = min(burst, row["tokens"] + max(0, now - row["tokens_at"]) * rate)
         wait = 0 if tokens >= 1 else (1 - tokens) / rate
-        db.execute("UPDATE playthrough SET tokens=?, tokens_at=?, used=? WHERE id=?",
-                   (tokens if wait else tokens - 1, now, now, row["id"]))
+        db.execute("UPDATE playthrough SET tokens=?, tokens_at=? WHERE id=?", (tokens if wait else tokens - 1, now, row["id"]))
         return wait
 
     @staticmethod
@@ -103,7 +139,3 @@ class Store:
     def wrong_lately(db, pid, name, seconds):
         db.execute("DELETE FROM wrong_answer WHERE at < ?", (time.time() - seconds,))
         return db.execute("SELECT count(*) FROM wrong_answer WHERE playthrough=? AND object=?", (pid, name)).fetchone()[0]
-
-    @staticmethod
-    def remove_unused(db, seconds):
-        db.execute("DELETE FROM playthrough WHERE used < ?", (time.time() - seconds,))

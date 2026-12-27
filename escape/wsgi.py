@@ -11,3 +11,4 @@ application = App(
     https=os.environ.get("ESCAPE_HTTPS", "") == "true",
     proxies=int(os.environ.get("ESCAPE_PROXIES", "0")),
 )
+application.store.start_cleaning()

@@ -9,6 +9,12 @@ world:
   size: 1Gi
   storageClass: ""        # the cluster's default when empty
 
+# The SQLite file with the games in progress. Each game is deleted 48 hours after the player's last action.
+games:
+  existingClaim: ""
+  size: 256Mi
+  storageClass: ""
+
 # Where players can get the framework's source code. The AGPL requires this for modified versions.
 sourceUrl: https://github.com/cmouse/escape
 

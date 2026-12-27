@@ -14,3 +14,20 @@ spec:
     requests:
       storage: {{ .Values.world.size }}
 {{- end }}
+{{- /* Values kept from an older release have no "games", so every setting has a default here too. */}}
+{{- $games := .Values.games | default dict }}
+{{- if not $games.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-games
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $games.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $games.size | default "256Mi" }}
+{{- end }}

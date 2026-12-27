@@ -32,6 +32,7 @@ def main():
         app = App(a.world, a.database, a.source_url, a.https, a.proxies)
     except WorldError as err:
         sys.exit(str(err))
+    app.store.start_cleaning()
     with make_server(a.host, a.port, app, Server, Handler) as server:
         print(f"Open http://{a.host}:{server.server_port}/ in your browser. Press Ctrl+C to stop.", flush=True)
         try:

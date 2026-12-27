@@ -120,15 +120,34 @@ class World:
         names = [frame]
         for key in re.findall(r"\{(\w+)\}", frame):
             need(key in own, f"object {name}: image {frame} uses unknown state {key}")
-            values = set(self.data.get("random", {}).get(f"{name}.{key}", [own.get(key)]))
-            for kind in ("rules", "triggers"):
-                for effect in (e for rule in self.data.get(kind) or [] for e in rule.get("then", [])):
-                    if effect.get("set") == f"{name}.{key}":
-                        values.add(effect.get("to"))
-                    elif effect.get("add") == f"{name}.{key}" and len(effect.get("wrap", [])) == 2:
-                        values.update(range(effect["wrap"][0], effect["wrap"][1] + 1))
-            names = [n.replace(f"{{{key}}}", str(v)) for n in names for v in values]
+            names = [n.replace(f"{{{key}}}", str(v)) for n in names for v in self._possible(name, key)]
         return names
+
+    def _possible(self, name, key):
+        """Every value that this state can ever have."""
+        path = f"{name}.{key}"
+        values = list(self.data.get("random", {}).get(path, [self.objects[name].get("state", {}).get(key)]))
+        for effect in (e for kind in ("rules", "triggers") for rule in self.data.get(kind) or [] for e in rule.get("then", [])):
+            if effect.get("set") == path:
+                values.append(effect.get("to"))
+            elif effect.get("add") == path and len(effect.get("wrap", [])) == 2:
+                values += range(effect["wrap"][0], effect["wrap"][1] + 1)
+        return values
+
+    def fits(self, state):
+        """Whether a game started with another version of this world can go on in this one."""
+        objects = state["objects"]
+        if objects.keys() != self.objects.keys():
+            return False
+        for name, own in objects.items():
+            if own.keys() != {*self.objects[name].get("state", {}), "location"}:
+                return False
+            places = {self.objects[name].get("location", "world")} | {
+                e["to"] for kind in ("rules", "triggers") for rule in self.data.get(kind) or []
+                for e in rule.get("then", []) if e.get("move") == name}
+            if own["location"] not in places or any(v not in self._possible(name, k) for k, v in own.items() if k != "location"):
+                return False
+        return True
 
     def _check_condition(self, condition, where, need):
         paths = list(condition or {}) + [v["same_as"] for v in (condition or {}).values() if isinstance(v, dict)]

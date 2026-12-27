@@ -2,6 +2,7 @@
 import io
 import json
 import shutil
+import sqlite3
 import tarfile
 import tempfile
 import time
@@ -80,18 +81,82 @@ class AppTest(unittest.TestCase):
         answer = self.b.post("/api/start")[1]
         self.assertIn("key", answer["world"])
 
-    def test_changed_world_starts_fresh_games(self):
+    def reopen_with(self, change):
+        """Restart the server with a changed copy of the demo world."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        pack = Path(folder.name) / "pack"
+        shutil.copytree(DEMO, pack)
+        data = json.loads((pack / "world.json").read_text())
+        change(data)
+        (pack / "world.json").write_text(json.dumps(data))
+        self.b.app = App(pack, self.db)
+
+    def test_game_goes_on_in_a_changed_world_that_still_fits(self):
         self.b.post("/api/start")
         self.b.act("enter", "box", value=self.code())
+        close = {"actions": [{"id": "close", "do": "use", "object": "box"}]}
+        self.b.post("/api/exchange", close)
+        revision = self.b.act("use", "box")[1]["revision"]
+        self.reopen_with(lambda d: d["objects"]["dots"]["show"][0].update(area=[[0, 0], [9, 0], [9, 9]]))
+        answer = self.b.post("/api/exchange", {"since": revision})[1]
+        self.assertIn("key", answer["world"])
+        self.assertEqual(answer["world"]["dots"]["show"][0]["area"], [[0, 0], [9, 0], [9, 9]])
+        # A repeated request from before the change still counts only once.
+        self.assertIn("key", self.b.post("/api/exchange", close)[1]["world"])
+
+    def test_changed_picture_gets_a_new_address(self):
         with tempfile.TemporaryDirectory() as tmp:
             pack = Path(tmp) / "pack"
             shutil.copytree(DEMO, pack)
-            data = json.loads((pack / "world.json").read_text())
-            data["objects"]["box"]["state"]["colour"] = "red"
-            (pack / "world.json").write_text(json.dumps(data))
-            self.b.app = App(pack, self.db)
+            before = App(pack, self.db).urls
+            with (pack / "images" / "key.png").open("ab") as f:
+                f.write(b"x")
+            after = App(pack, self.db).urls
+        self.assertEqual([name for name in before if before[name] != after[name]], ["key"])
+
+    def test_game_that_no_longer_fits_starts_again(self):
+        for change in (lambda d: d["objects"]["box"]["state"].update(colour="red"),
+                       lambda d: d["random"].update({"dots.n": [self.other]})):
+            self.b = Browser(self.app)
+            self.b.post("/api/start")
+            code = int(self.code())
+            self.other = code % 9 + 1
+            self.b.act("enter", "box", value=str(code))
+            self.reopen_with(change)
             self.assertEqual(self.b.post("/api/exchange", {"since": 0})[0], 401)
             self.assertNotIn("key", self.b.post("/api/start")[1]["world"])
+            self.app = App(DEMO, self.db)
+            self.app.rate, self.app.burst = 1000, 1000
+
+    def test_game_lives_48_hours_after_the_last_action(self):
+        hour, begin = 3600, time.time()
+        at = lambda hours: mock.patch("time.time", return_value=begin + hours * hour)
+        self.b.post("/api/start")
+        with at(40):
+            status, headers, _ = self.b.request("POST", "/api/exchange", b'{"since": 0, "actions": [{"id": "x", "do": "use", "object": "dots"}]}')
+            self.assertEqual(status, 200)
+            self.assertIn("Max-Age=172800", headers["Set-Cookie"])
+        with at(80):
+            # Looking without acting works but does not prolong the game.
+            status, headers, _ = self.b.request("POST", "/api/exchange", b'{"since": 0}')
+            self.assertEqual((status, "Set-Cookie" in headers), (200, False))
+        with at(87.9):
+            self.assertEqual(self.b.post("/api/exchange", {"since": 0})[0], 200)
+        with at(88):
+            self.assertEqual(self.b.post("/api/exchange", {"since": 0})[0], 401)
+            self.app.store.remove_expired()
+        with self.app.store.transaction() as db:
+            for table in ("playthrough", "action", "change", "creation"):
+                self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0, table)
+
+    def test_database_from_an_older_version_is_emptied(self):
+        old = self.db.with_name("old.sqlite3")
+        db = sqlite3.connect(old)
+        db.executescript("CREATE TABLE playthrough(id INTEGER PRIMARY KEY, ip TEXT NOT NULL); INSERT INTO playthrough VALUES(1, 'x');")
+        db.close()
+        self.b.app = App(DEMO, old)
+        self.assertEqual(self.b.post("/api/start")[0], 200)
 
     def test_hidden_things_stay_hidden(self):
         status, _, data = self.b.request("POST", "/api/start", b"{}")

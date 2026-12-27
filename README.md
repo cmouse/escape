@@ -31,7 +31,8 @@ POST /api/exchange
 - If `since` is unknown, the answer holds the whole visible `world` instead of `changes`.
 - Exchanges are limited to 2 per second with bursts of 5, and new games to 10 per hour for each address. Over the limit the answer is `429` with `Retry-After`, and the browser waits and repeats.
 - After 5 wrong codes in a minute a lock jams: it refuses every code until the minute has passed.
-- Playthroughs are temporary. They end when the world's rules change, and are deleted after a day without use, and the browser forgets its own when it closes.
+- There are no saved games. Each game is kept for 48 hours after the player's last action and then deleted. The browser's cookie holds only a random token and lives equally long.
+- When a world changes, games whose state still fits it go on. The others are deleted, and their players start again.
 
 ## World packs
 
@@ -71,7 +72,7 @@ A broken pack is refused, and the old version stays in use. The game keeps the v
 - **To use a new version of the same pack,** restart the game: `kubectl rollout restart deployment/escape -n escape`. This also fetches a newer build of the framework.
 - **To switch to another pack,** install it, then run `helm upgrade escape chart -n escape --reuse-values --set world.name=otherpack`.
 
-Both end the games in progress. Every version stays on the volume as `mypack@DATE`, and `mypack` is a link to the one in use. `ls -l /worlds` shows which one that is, so keep it if you delete others to save space.
+Games in progress survive a restart, and an update too if they still fit the new version. They are in an SQLite file on a volume of their own, which must not be a network file system such as NFS. Switching to another pack ends them. Every version stays on the volume as `mypack@DATE`, and `mypack` is a link to the one in use. `ls -l /worlds` shows which one that is, so keep it if you delete others to save space.
 
 An Apache in front of the Istio gateway must keep the host name:
 
