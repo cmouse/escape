@@ -359,6 +359,32 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.into / "pack").resolve(), first.resolve())
 
 
+class UniqueCodeTest(unittest.TestCase):
+    def load(self, choices):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        pack = Path(folder.name) / "pack"
+        shutil.copytree(DEMO, pack)
+        data = json.loads((pack / "world.json").read_text())
+        for key in "abc":
+            data["objects"]["dots"]["state"][key] = 0
+            data["random"][f"dots.{key}"] = choices
+        lock = next(rule for rule in data["rules"] if rule["do"] == "enter")
+        lock.update(value="{dots.a}{dots.b}{dots.c}", unique=True)
+        (pack / "world.json").write_text(json.dumps(data))
+        return World(pack)
+
+    def test_no_digit_comes_twice(self):
+        world = self.load([1, 2, 3])
+        rolls = [world.new_state()["objects"]["dots"] for _ in range(200)]
+        codes = {f"{dots['a']}{dots['b']}{dots['c']}" for dots in rolls}
+        self.assertEqual(codes, {"123", "132", "213", "231", "312", "321"})
+
+    def test_impossible_codes_are_refused(self):
+        with self.assertRaisesRegex(WorldError, "different digits"):
+            self.load([1, 2])
+
+
 class LeanTest(unittest.TestCase):
     def load(self, change):
         folder = tempfile.TemporaryDirectory()

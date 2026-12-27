@@ -119,6 +119,8 @@ class World:
                 need("target" not in rule or rule["target"] in self.objects, f"{where}: unknown target")
             self._check_condition(rule.get("if"), where, need)
             need_placeholders(rule.get("value", ""), where)
+            need(rule.get("unique", False) in (True, False) and ("unique" not in rule or rule.get("do") == "enter" and "value" in rule),
+                 f"{where}: unique is true or false, for a rule with a code")
             need("say" not in rule or rule["say"] in self.texts, f"{where}: no text {rule.get('say')}")
             for effect in rule.get("then", []):
                 path = effect.get("set") or effect.get("add")
@@ -133,6 +135,8 @@ class World:
                 else:
                     need(effect.get("finish") is True, f"{where}: unknown effect")
                     need("finished" in self.texts, "no text finished")
+        if not problems:
+            need(self._roll(random.Random()) is not None, "rules: no roll gives every unique code different digits")
         if problems:
             raise WorldError("world.json has problems:\n  " + "\n  ".join(problems))
 
@@ -199,13 +203,47 @@ class World:
 
     def new_state(self, rng=None):
         """A fresh world. Values listed under "random" are rolled anew for each playthrough."""
-        rng = rng or random.SystemRandom()
-        state = {name: {**copy.deepcopy(obj.get("state", {})), "location": obj.get("location", "world")}
-                 for name, obj in self.objects.items()}
-        for path, choices in self.data.get("random", {}).items():
+        return {"objects": self._roll(rng or random.SystemRandom()), "finished": False}
+
+    def _roll(self, rng):
+        """The objects at the start of a game, or None if the unique codes can't all have different digits."""
+        objects = {name: {**copy.deepcopy(obj.get("state", {})), "location": obj.get("location", "world")}
+                   for name, obj in self.objects.items()}
+        rolls = self.data.get("random", {})
+        # The unique codes, each with the random states in it. Codes that share a state are solved together.
+        groups = []
+        for code in {rule["value"] for rule in self.data["rules"] if rule.get("unique")}:
+            paths, codes = {path for path in rolls if f"{{{path}}}" in code}, [code]
+            for group in [g for g in groups if g[0] & paths]:
+                groups.remove(group)
+                paths, codes = paths | group[0], codes + group[1]
+            groups.append((paths, codes))
+
+        def put(path, value):
             name, _, key = path.partition(".")
-            state[name][key] = rng.choice(choices)
-        return {"objects": state, "finished": False}
+            objects[name][key] = value
+
+        def distinct(code):
+            digits = self._fill(code, {"objects": objects})
+            return len(set(digits)) == len(digits)
+
+        def solve(paths, codes):
+            """Rolls the states one by one, so that each avoids the digits before it."""
+            if not all(map(distinct, codes)):
+                return False
+            if not paths:
+                return True
+            for value in rng.sample(rolls[paths[0]], len(rolls[paths[0]])):
+                put(paths[0], value)
+                if solve(paths[1:], codes):
+                    return True
+            put(paths[0], "")
+            return False
+
+        careful = {path for paths, _ in groups for path in paths}
+        for path, choices in rolls.items():
+            put(path, "" if path in careful else rng.choice(choices))
+        return objects if all(solve([p for p in rolls if p in paths], codes) for paths, codes in groups) else None
 
     @staticmethod
     def _value(path, state):
