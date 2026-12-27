@@ -4,12 +4,11 @@ const $ = id => document.getElementById(id);
 const canvas = $('view'), ctx = canvas.getContext('2d');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
-let game;                 // what /api/start returned
+let game;                 // what /api/start returned; its place and views change as the player travels
 let world = {};           // the objects the player can see
 let revision = 0;
 let view, held = null;    // current view, selected inventory object
 let queue = [], sending = false, restarting = false;
-let finished = false;
 
 // ---- pictures ---------------------------------------------------------
 
@@ -55,8 +54,8 @@ function say(text) { if (text) $('msg').textContent = text; }
 
 function refresh() {
   if (held && world[held]?.location !== 'inventory') { held = null; label(''); }
-  if (!game.views[view]) view = game.start;
-  const [w, h] = game.size, v = game.views[view];
+  if (!game.views[view]) view = game.place.start;
+  const [w, h] = game.place.size, v = game.views[view];
   const spots = shown().filter(s => s.area).map(s => {
     const xs = s.area.map(p => p[0]), ys = s.area.map(p => p[1]);
     const x = Math.min(...xs), y = Math.min(...ys), sw = Math.max(...xs) - x, sh = Math.max(...ys) - y;
@@ -75,13 +74,13 @@ function refresh() {
     b.textContent = sign;
     return b;
   });
-  if (finished) {
+  if (game.place.finished) {
     const b = button('again', 'Play again', 'nav start', restart);
     b.textContent = 'Play again';
     b.style.top = '44%';
     place($('spots'), [b]);
   } else place($('spots'), [...spots, ...nav]);
-  place($('inv'), finished ? [] : Object.entries(world).filter(([, o]) => o.location === 'inventory').map(([id, o]) => {
+  place($('inv'), game.place.finished ? [] : Object.entries(world).filter(([, o]) => o.location === 'inventory').map(([id, o]) => {
     const b = button(`inv ${id}`, o.name, '', () => { held = held === id ? null : id; refresh(); label(''); say(held ? `You hold the ${o.name}. Click something to use it there.` : `You put the ${o.name} away.`); });
     b.title = o.name;
     b.setAttribute('aria-pressed', String(held === id));
@@ -194,8 +193,8 @@ async function send() {
         queue = [];
         restarting = false;
         held = null;
-        go(game.start);
-        say(game.texts.intro);
+        go(game.place.start);
+        say(game.place.texts.intro);
         continue;
       }
       const batch = queue.slice(0, game.limits.actions);
@@ -203,8 +202,9 @@ async function send() {
       queue = queue.slice(batch.length);
       update(answer);
       if (restarting) continue;
-      say(answer.results.at(-1)?.say);
-      if (finished) end();
+      // Clicks that came too late, after a journey, have nothing to say.
+      say(answer.results.filter(result => result.say).at(-1)?.say);
+      if (game.place.finished) end();
     }
   } catch (err) {
     queue = [];
@@ -218,21 +218,41 @@ async function send() {
 }
 
 function update(answer) {
-  if (answer.world) { world = answer.world; game.views = answer.views; finished = answer.finished; }
+  const before = game.place;
+  if (answer.world) { world = answer.world; game.views = answer.views; game.place = answer.place; }
   for (const c of answer.changes || []) {
     if (c.views) game.views = c.views;
-    else if ('finished' in c) finished = c.finished;
+    else if (c.place) game.place = c.place;
     else if (c.set) world[c.object] = c.set;
     else delete world[c.object];
   }
   revision = answer.revision;
+  if (before.name !== game.place.name) return arrive();
+  frameUp();
   refresh();
+}
+
+/** The player is in another world now. */
+function arrive() {
+  queue = [];
+  held = null;
+  frameUp();
+  go(game.place.start);
+}
+
+function frameUp() {
+  document.title = document.querySelector('h1').textContent = game.place.texts.title;
+  // Setting a size clears the canvas, so do it only when it differs.
+  const [w, h] = game.place.size;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; lastFrame = ''; }
+  // Pixel art keeps its hard pixels. Detailed pictures are scaled smoothly.
+  $('screen').classList.toggle('fine', w >= 640);
 }
 
 function end() {
   queue = [];
   label('');
-  say(game.texts.finished);
+  say(game.place.texts.finished);
 }
 
 function restart() { restarting = true; send(); }
@@ -255,16 +275,14 @@ $('b-show').onclick = () => {
 
 try {
   game = await post('api/start', {});
-  document.title = game.texts.title;
-  document.querySelector('h1').textContent = game.texts.title;
-  [canvas.width, canvas.height] = game.size;
+  frameUp();
   if (game.source) { $('source').hidden = false; $('source').firstChild.href = game.source; }
   let saved;
   try { saved = localStorage.getItem('view'); } catch { /* fine without it */ }
-  view = game.revision && game.views[saved] ? saved : game.start;
+  view = game.revision && game.views[saved] ? saved : game.place.start;
   update(game);
-  say(game.revision ? game.texts.resume : game.texts.intro);
-  if (finished) end();
+  say(game.revision ? game.place.texts.resume : game.place.texts.intro);
+  if (game.place.finished) end();
 } catch (err) {
   say(`The game could not start: ${err.message}`);
 }

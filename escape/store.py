@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 
-VERSION = 1     # raise this when SCHEMA changes: games are short-lived, so an older database is simply emptied
+VERSION = 2     # raise this when SCHEMA or the form of a state changes: games are short-lived, so older ones are dropped
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS setting(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS playthrough(

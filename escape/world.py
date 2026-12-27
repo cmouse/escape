@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Loads a world pack and applies its rules. Knows nothing about any particular game."""
+"""Loads a world pack and applies its rules. Knows nothing about any particular game, or about other worlds."""
 import copy
 import json
 import random
@@ -9,7 +9,8 @@ from pathlib import Path
 FORMAT = 1
 VERBS = {"take", "use", "combine", "enter"}
 LOCATIONS = {"world", "inventory", "gone"}
-REQUIRED_TEXTS = ["title", "intro", "resume", "finished", "default.use", "default.take", "default.combine",
+PACK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+REQUIRED_TEXTS = ["title", "intro", "resume", "default.use", "default.take", "default.combine",
                   "default.enter", "default.wait", "default.gone"]
 STATE_IN_TEXT = re.compile(r"\{(\w+)\.(\w+)\}")
 
@@ -41,6 +42,21 @@ class World:
             raise WorldError(f"{name}: must hold a JSON object")
         return data
 
+    def _all_rules(self):
+        """Yields (kind, where, rule) for everything in the pack that can change the state."""
+        for kind in ("rules", "triggers"):
+            for i, rule in enumerate(self.data.get(kind) or []):
+                yield kind, f"{kind}[{i}]", rule
+        for name, rule in self.data.get("arrivals", {}).items():
+            yield "arrivals", f"arrival {name}", rule
+
+    def _all_effects(self):
+        return [effect for _, _, rule in self._all_rules() for effect in rule.get("then", [])]
+
+    def travels(self):
+        """The effects that take the player to another world."""
+        return [effect for effect in self._all_effects() if "travel" in effect]
+
     # ---- checking -------------------------------------------------------
 
     def _check(self):
@@ -63,8 +79,7 @@ class World:
             need(name in self.texts, f"no text {name}")
         for name, text in self.texts.items():
             need_placeholders(text, f"text {name}")
-        carried = {effect["move"] for kind in ("rules", "triggers") for rule in self.data.get(kind) or []
-                   for effect in rule.get("then", []) if effect.get("to") == "inventory" and "move" in effect}
+        carried = {effect["move"] for effect in self._all_effects() if effect.get("to") == "inventory" and "move" in effect}
         for name, view in self.views.items():
             need(view.get("background") in self.sprites, f"view {name}: missing background image")
             for key in ("left", "right", "back"):
@@ -92,25 +107,27 @@ class World:
         for path, choices in self.data.get("random", {}).items():
             self._check_condition({path: None}, "random", need)
             need(isinstance(choices, list) and choices, f"random {path}: needs a list of choices")
-        for kind in ("rules", "triggers"):
-            for i, rule in enumerate(self.data.get(kind) or []):
-                where = f"{kind}[{i}]"
-                if kind == "rules":
-                    need(rule.get("do") in VERBS, f"{where}: unknown manipulation")
-                    need(rule.get("object") in self.objects, f"{where}: unknown object")
-                    need("target" not in rule or rule["target"] in self.objects, f"{where}: unknown target")
-                self._check_condition(rule.get("if"), where, need)
-                need_placeholders(rule.get("value", ""), where)
-                need("say" not in rule or rule["say"] in self.texts, f"{where}: no text {rule.get('say')}")
-                for effect in rule.get("then", []):
-                    path = effect.get("set") or effect.get("add")
-                    if path:
-                        self._check_condition({path: None}, where, need)
-                        need("to" in effect if "set" in effect else len(effect.get("wrap", [])) == 2, f"{where}: incomplete effect")
-                    elif "move" in effect:
-                        need(effect["move"] in self.objects and effect.get("to") in LOCATIONS, f"{where}: bad move")
-                    else:
-                        need(effect.get("finish") is True, f"{where}: unknown effect")
+        for kind, where, rule in self._all_rules():
+            if kind == "rules":
+                need(rule.get("do") in VERBS, f"{where}: unknown manipulation")
+                need(rule.get("object") in self.objects, f"{where}: unknown object")
+                need("target" not in rule or rule["target"] in self.objects, f"{where}: unknown target")
+            self._check_condition(rule.get("if"), where, need)
+            need_placeholders(rule.get("value", ""), where)
+            need("say" not in rule or rule["say"] in self.texts, f"{where}: no text {rule.get('say')}")
+            for effect in rule.get("then", []):
+                path = effect.get("set") or effect.get("add")
+                if path:
+                    self._check_condition({path: None}, where, need)
+                    need("to" in effect if "set" in effect else len(effect.get("wrap", [])) == 2, f"{where}: incomplete effect")
+                elif "move" in effect:
+                    need(effect["move"] in self.objects and effect.get("to") in LOCATIONS, f"{where}: bad move")
+                elif "travel" in effect:
+                    need(kind == "rules", f"{where}: only rules can travel")
+                    need(PACK_NAME.fullmatch(effect["travel"]), f"{where}: bad world name")
+                else:
+                    need(effect.get("finish") is True, f"{where}: unknown effect")
+                    need("finished" in self.texts, "no text finished")
         if problems:
             raise WorldError("world.json has problems:\n  " + "\n  ".join(problems))
 
@@ -127,7 +144,7 @@ class World:
         """Every value that this state can ever have."""
         path = f"{name}.{key}"
         values = list(self.data.get("random", {}).get(path, [self.objects[name].get("state", {}).get(key)]))
-        for effect in (e for kind in ("rules", "triggers") for rule in self.data.get(kind) or [] for e in rule.get("then", [])):
+        for effect in self._all_effects():
             if effect.get("set") == path:
                 values.append(effect.get("to"))
             elif effect.get("add") == path and len(effect.get("wrap", [])) == 2:
@@ -143,8 +160,7 @@ class World:
             if own.keys() != {*self.objects[name].get("state", {}), "location"}:
                 return False
             places = {self.objects[name].get("location", "world")} | {
-                e["to"] for kind in ("rules", "triggers") for rule in self.data.get(kind) or []
-                for e in rule.get("then", []) if e.get("move") == name}
+                effect["to"] for effect in self._all_effects() if effect.get("move") == name}
             if own["location"] not in places or any(v not in self._possible(name, k) for k, v in own.items() if k != "location"):
                 return False
         return True
@@ -261,12 +277,21 @@ class World:
             return True, self._fill(self.texts.get(f"look.{name}", self.texts["default.use"]), state)
         return False, self.texts[f"default.{verb}"]
 
+    def arrive(self, state, arrival, first):
+        """The player comes in. A named arrival can bring something along, such as an item from another world."""
+        rule = self.data.get("arrivals", {}).get(arrival, {})
+        self._apply(rule, state)
+        said = self._fill(self.texts[rule.get("say", "intro" if first else "resume")], state)
+        return " ".join([said] + self._run_triggers(state))
+
     def _apply(self, rule, state):
         for effect in rule.get("then", []):
             if "move" in effect:
                 state["objects"][effect["move"]]["location"] = effect["to"]
             elif "finish" in effect:
                 state["finished"] = True
+            elif "travel" in effect:
+                state["travel"] = effect   # the Game takes it from here
             else:
                 name, _, key = (effect.get("set") or effect["add"]).partition(".")
                 own = state["objects"][name]

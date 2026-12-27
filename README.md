@@ -30,6 +30,7 @@ POST /api/exchange
 - An action `id` is applied once, so a request can safely be repeated.
 - If `since` is unknown, the answer holds the whole visible `world` instead of `changes`.
 - Exchanges are limited to 2 per second with bursts of 5, and new games to 10 per hour for each address. Over the limit the answer is `429` with `Retry-After`, and the browser waits and repeats.
+- A journey to another world changes everything at once: the answer replaces the objects, the `views` and the `place`.
 - After 5 wrong codes in a minute a lock jams: it refuses every code until the minute has passed.
 - There are no saved games. Each game is kept for 48 hours after the player's last action and then deleted. The browser's cookie holds only a random token and lives equally long.
 - When a world changes, games whose state still fits it go on. The others are deleted, and their players start again.
@@ -45,9 +46,11 @@ A world pack is a folder of data. `worlds/demo` is a small complete example, and
 | `images/*.png` | Backgrounds and one picture per object state |
 | `images/sprites.json` | Where each picture goes in the scene |
 
+- **Size.** `"size": [1280, 800]` sets the resolution, and all coordinates count in those pixels. Every pack can have its own. From 640 pixels wide, pictures are scaled smoothly; smaller ones keep their hard pixels. The frame has the shape 16:10.
 - **Random codes.** `"random": {"dots.n": [1, 2, 3]}` picks a value for each playthrough. A rule's `"value": "{dots.n}"` accepts it, a picture named `dots_{n}` shows it, and a text can say it with `{dots.n}`.
 - **Conditions.** `"if": {"box.open": true}` tests an object's state. `{"same_as": "other.key"}` compares two states.
 - **Effects.** `set` a state, `add` to one within a range, `move` an object to `world`, `inventory` or `gone`, or `finish` the game.
+- **Travel.** `{"travel": "hall", "arrive": "with_lamp"}` takes the player to the pack in the folder `hall` beside this one. `arrive` is optional and names an entry under `"arrivals"` in that pack, which is a rule without a condition: `"with_lamp": {"then": [{"move": "lamp", "to": "inventory"}], "say": "arrive.lamp"}`. That is how an item gets from one world to another. Everything else stays behind, and each world keeps its state for a later visit.
 - **Double-clicks** count as one click, unless the click has `"repeat": true`.
 - **Triggers** are rules that fire as soon as their condition is true.
 
@@ -71,7 +74,7 @@ For a private repository, make a fine-grained personal access token that has onl
 read -rsp 'Token: ' T && printf %s "$T" | kubectl create secret generic escape-worlds-token -n escape --from-file=token=/dev/stdin; unset T
 ```
 
-Only the container that fetches the packs sees the token. After a push, restart the game to use the new version. A pack that is broken, or that links to files outside its own folder, is refused. If GitHub cannot be reached, the game starts with the packs it already has. `kubectl logs -n escape deployment/escape -c fetch` shows what happened.
+Only the container that fetches the packs sees the token. After a push, restart the game to use the new version. A pack that is broken, or that links to files outside its own folder, is refused. The pack in `world.name` and those it leads to are updated together or not at all. If GitHub cannot be reached, the game starts with the packs it already has. `kubectl logs -n escape deployment/escape -c fetch` shows what happened.
 
 ### Installing packs by hand
 
@@ -81,7 +84,7 @@ Without a source repository, the game waits until its world pack is on the volum
 tar -C worlds/mypack -c . | kubectl exec -i -n escape deployment/escape -c world -- python3 -m escape.install mypack
 ```
 
-A broken pack is refused, and the old version stays in use. The game keeps the version it started with, so tell it about the new one:
+A broken pack is refused, and the old version stays in use. If one pack leads to another, install the destination first. The game keeps the version it started with, so tell it about the new one:
 
 - **To use a new version of the same pack,** restart the game: `kubectl rollout restart deployment/escape -n escape`. This also fetches a newer build of the framework.
 - **To switch to another pack,** install it, then run `helm upgrade escape chart -n escape --reuse-values --set world.name=otherpack`.

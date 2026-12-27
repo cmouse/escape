@@ -9,8 +9,8 @@ import time
 from http import HTTPStatus
 from pathlib import Path
 
+from .game import Game
 from .store import Store
-from .world import World
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "playthrough"
@@ -35,19 +35,20 @@ class App:
     new_per_hour = 10       # new playthroughs per IP address
 
     def __init__(self, world_folder, database, source_url="", https=False, proxies=0):
-        self.world = World(world_folder)
+        self.game = Game(world_folder)
         self.store = Store(database, KEEP_SECONDS)
         self.source_url, self.https, self.proxies = source_url, https, proxies
         # Image addresses are keyed hashes, so nobody can guess the name of an undiscovered image.
         # The contents count too: a changed picture gets a new address, and browsers do not show an old copy.
         self.assets, self.urls = {}, {}
-        for name in self.world.sprites:
-            file = self.world.folder / "images" / f"{name}.png"
+        for world, name in ((w, n) for w, pack in self.game.worlds.items() for n in pack.sprites):
+            file = self.game.worlds[world].folder / "images" / f"{name}.png"
             key = hmac.new(self.store.asset_secret.encode(), name.encode() + b"\0" + file.read_bytes(), hashlib.sha256).hexdigest()[:24]
             self.assets[key] = file
-            self.urls[name] = f"assets/{key}.png"
-        everything = json.dumps([self.world.data, self.world.texts, self.world.sprites, self.urls], sort_keys=True)
-        self.store.use_world(hashlib.sha256(everything.encode()).hexdigest(), self.world.fits)
+            self.urls[world, name] = f"assets/{key}.png"
+        everything = json.dumps([self.game.start, {name: [w.data, w.texts, w.sprites] for name, w in self.game.worlds.items()},
+                                 sorted(self.urls.values())], sort_keys=True)
+        self.store.use_world(hashlib.sha256(everything.encode()).hexdigest(), self.game.fits)
 
     # ---- requests -------------------------------------------------------
 
@@ -132,8 +133,8 @@ class App:
     # ---- the API --------------------------------------------------------
 
     def _snapshot(self, state, revision):
-        world, views = self.world.visible(state, self.urls.get)
-        return {"revision": revision, "world": world, "views": views, "finished": state["finished"]}
+        world, views = self.game.visible(state, lambda *picture: self.urls[picture])
+        return {"revision": revision, "place": self.game.place(state), "world": world, "views": views}
 
     def _start(self, env, body):
         """Resume the playthrough named by the cookie, or begin a new one."""
@@ -147,15 +148,12 @@ class App:
                 ip = self._ip(env)
                 if self.store.created_lately(db, ip, 3600) >= self.new_per_hour:
                     raise Refused(429, "Too many new games from this address.", 600)
-                state, revision = self.world.new_state(), 0
+                state, revision = self.game.new_state(), 0
                 token = self.store.create(db, state, ip, self.burst)
                 extra.append(self._cookie(token))
         if wait:
             raise Refused(429, "Too fast.", wait)
-        data = self.world.data
-        texts = {k: self.world.texts[k] for k in ("title", "intro", "resume", "finished")}
-        return {**self._snapshot(state, revision), "size": data["size"], "start": data["start"],
-                "texts": texts, "source": self.source_url, "limits": {"actions": self.actions_per_exchange}}, extra
+        return {**self._snapshot(state, revision), "source": self.source_url, "limits": {"actions": self.actions_per_exchange}}, extra
 
     def _cookie(self, token):
         """The browser keeps the token exactly as long as the server keeps the game."""
@@ -189,17 +187,20 @@ class App:
 
     def _apply(self, db, row, actions, since):
         pid, revision, state, results = row["id"], row["revision"], json.loads(row["state"]), []
+        begun_in = state["world"]
         for action in actions:
             done = db.execute("SELECT result FROM action WHERE playthrough=? AND id=?", (pid, action["id"])).fetchone()
             if done:
                 results.append(json.loads(done["result"]))
                 continue
             before = self._snapshot(state, 0)
-            result = {"id": action["id"], **self._act(db, pid, state, action)}
+            # Whatever was clicked before the browser heard about the journey was meant for the world left behind.
+            left = state["world"] != begun_in
+            result = {"id": action["id"], **({"ok": False, "say": ""} if left else self._act(db, pid, state, action))}
             after = self._snapshot(state, 0)
-            changes = [{"object": name, "set": after["world"].get(name)} for name in self.world.objects
+            changes = [{"object": name, "set": after["world"].get(name)} for name in {**before["world"], **after["world"]}
                        if before["world"].get(name) != after["world"].get(name)]
-            changes += [{key: after[key]} for key in ("views", "finished") if after[key] != before[key]]
+            changes += [{key: after[key]} for key in ("views", "place") if after[key] != before[key]]
             for change in changes:
                 revision += 1
                 db.execute("INSERT INTO change VALUES(?,?,?)", (pid, revision, json.dumps({"rev": revision, **change})))
@@ -214,13 +215,13 @@ class App:
         return {"results": results, "revision": revision, "changes": [json.loads(r["body"]) for r in rows]}
 
     def _act(self, db, pid, state, action):
-        name = action.get("object", "")
+        lock = f"{state['world']}/{action.get('object', '')}"
         guess = action.get("do") == "enter"
-        if guess and self.store.wrong_lately(db, pid, name, 60) >= self.wrong_per_minute:
-            return {"ok": False, "say": self.world.texts["default.wait"]}
-        ok, say = self.world.act(state, action)
+        if guess and self.store.wrong_lately(db, pid, lock, 60) >= self.wrong_per_minute:
+            return {"ok": False, "say": self.game.here(state)[0].texts["default.wait"]}
+        ok, say = self.game.act(state, action)
         if guess and not ok:
-            db.execute("INSERT INTO wrong_answer VALUES(?,?,?)", (pid, name, time.time()))
+            db.execute("INSERT INTO wrong_answer VALUES(?,?,?)", (pid, lock, time.time()))
         return {"ok": ok, "say": say}
 
     def _restart(self, env, body):
@@ -228,7 +229,7 @@ class App:
             row = self._playthrough(db, env)
             wait = self.store.spend(db, row, self.rate, self.burst)
             if not wait:
-                state, revision = self.world.new_state(), row["revision"] + 1
+                state, revision = self.game.new_state(), row["revision"] + 1
                 db.execute("UPDATE playthrough SET state=?, revision=?, first_revision=? WHERE id=?",
                            (json.dumps(state), revision, revision, row["id"]))
                 self.store.trim(db, row["id"], revision, 0)

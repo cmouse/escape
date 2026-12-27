@@ -8,14 +8,13 @@ link to the newest one, so a running game keeps the version it started with. Old
 """
 import argparse
 import os
-import re
 import sys
 import tarfile
 import tempfile
 import time
 from pathlib import Path
 
-from .world import World, WorldError
+from .world import PACK_NAME, World, WorldError
 
 
 def install(archive, name, into):
@@ -31,7 +30,7 @@ def install(archive, name, into):
 
 def adopt(unpacked, name, into):
     """Puts an unpacked pack in use, from a folder on the same volume. It gets its dated name only if it passes the check."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name):
+    if not PACK_NAME.fullmatch(name):
         raise WorldError("Use only letters, digits, - and _ in the name.")
     World(unpacked)
     stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}"

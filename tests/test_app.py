@@ -66,7 +66,7 @@ class AppTest(unittest.TestCase):
         self.b.post("/api/start")
         status, answer = self.solve()
         self.assertEqual(status, 200)
-        self.assertTrue(answer["changes"][-1]["finished"])
+        self.assertTrue(answer["changes"][-1]["place"]["finished"])
         self.assertEqual([c["rev"] for c in answer["changes"]], list(range(1, answer["revision"] + 1)))
 
     def test_changes_rebuild_the_same_world_as_a_snapshot(self):
@@ -89,7 +89,7 @@ class AppTest(unittest.TestCase):
         """Restart the server with a changed copy of the demo world."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        pack = Path(folder.name) / "pack"
+        pack = Path(folder.name) / "demo"
         shutil.copytree(DEMO, pack)
         data = json.loads((pack / "world.json").read_text())
         change(data)
@@ -117,7 +117,7 @@ class AppTest(unittest.TestCase):
             with (pack / "images" / "key.png").open("ab") as f:
                 f.write(b"x")
             after = App(pack, self.db).urls
-        self.assertEqual([name for name in before if before[name] != after[name]], ["key"])
+        self.assertEqual([name for name in before if before[name] != after[name]], [("pack", "key")])
 
     def test_game_that_no_longer_fits_starts_again(self):
         for change in (lambda d: d["objects"]["box"]["state"].update(colour="red"),
@@ -256,7 +256,7 @@ class AppTest(unittest.TestCase):
         with mock.patch("escape.app.KEEP_CHANGES", 1):
             answer = self.solve()[1]
         self.assertIn("world", answer)
-        self.assertTrue(answer["finished"])
+        self.assertTrue(answer["place"]["finished"])
 
     def test_restart_and_resume_are_limited_too(self):
         self.app.rate, self.app.burst = 2, 5
@@ -359,6 +359,101 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.into / "pack").resolve(), first.resolve())
 
 
+class TravelTest(unittest.TestCase):
+    """Two copies of the demo: its door leads to a hall, where a lamp arrives with the player and the door leads back."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.packs, self.db = Path(self.tmp.name), Path(self.tmp.name) / "test.sqlite3"
+        for name in ("room", "hall"):
+            shutil.copytree(DEMO, self.packs / name)
+        self.edit("room", lambda d, t: self.door(d).update(then=[{"travel": "hall", "arrive": "with_lamp"}]))
+
+        def hall(data, texts):
+            data["size"] = [1280, 800]
+            data["objects"]["lamp"] = {"location": "gone", "icon": data["objects"]["key"]["icon"]}
+            data["arrivals"] = {"with_lamp": {"then": [{"move": "lamp", "to": "inventory"}], "say": "arrive.lamp"}}
+            data["rules"].insert(0, {"do": "use", "object": "dots", "then": [{"travel": "room"}], "say": "bye"})
+            texts.update({"name.lamp": "lamp", "arrive.lamp": "You still hold the lamp.", "bye": "Bye.", "title": "The hall"})
+        self.edit("hall", hall)
+        self.open()
+        self.b.post("/api/start")
+
+    @staticmethod
+    def door(data):
+        return next(r for r in data["rules"] if {"finish": True} in r.get("then", []))
+
+    def edit(self, name, change):
+        data, texts = (json.loads((self.packs / name / f).read_text()) for f in ("world.json", "texts.en.json"))
+        change(data, texts)
+        (self.packs / name / "world.json").write_text(json.dumps(data))
+        (self.packs / name / "texts.en.json").write_text(json.dumps(texts))
+
+    def open(self):
+        self.app = App(self.packs / "room", self.db)
+        self.app.rate, self.app.burst = 1000, 1000
+        self.b = Browser(self.app, **({"HTTP_COOKIE": self.b.cookie} if hasattr(self, "b") else {}))
+        self.b.cookie = self.b.env.pop("HTTP_COOKIE", "")
+
+    solve, code = AppTest.solve, AppTest.code
+
+    def test_travel_brings_the_item_and_leaves_the_rest(self):
+        start = self.b.post("/api/start")[1]
+        self.assertEqual(start["place"]["name"], "room")
+        answer = self.solve()[1]
+        self.assertTrue(answer["results"][0]["say"].endswith("You still hold the lamp."))
+        world, place = start["world"], start["place"]
+        for change in answer["changes"]:
+            place = change.get("place", place)
+            if "object" in change:
+                world[change["object"]] = change["set"]
+        fresh = self.b.post("/api/exchange", {"since": -1})[1]
+        self.assertEqual({k: v for k, v in world.items() if v}, fresh["world"])
+        self.assertEqual((place, place["size"], place["texts"]["title"]), (fresh["place"], [1280, 800], "The hall"))
+        self.assertEqual([n for n, o in fresh["world"].items() if o["location"] == "inventory"], ["lamp"])
+        for shown in fresh["world"].values():
+            for show in shown.get("show", []):
+                for url in show.get("image", {}).get("frames", []):
+                    self.assertEqual(self.b.request("GET", f"/{url}")[0], 200)
+
+    def test_worlds_keep_their_state(self):
+        self.solve()
+        back = self.b.act("use", "dots")[1]
+        self.assertTrue(back["results"][0]["say"].startswith("Bye. "))
+        self.assertEqual(self.b.post("/api/exchange", {"since": -1})[1]["place"]["name"], "room")
+        self.b.act("use", "door")   # still unlocked
+        self.assertEqual(self.b.post("/api/exchange", {"since": -1})[1]["place"]["name"], "hall")
+
+    def test_restart_begins_in_the_first_world(self):
+        self.solve()
+        self.assertEqual(self.b.post("/api/restart")[1]["place"]["name"], "room")
+
+    def test_clicks_meant_for_the_old_world_are_ignored(self):
+        self.b.act("enter", "box", value=self.code())
+        self.b.act("take", "key")
+        self.b.act("combine", "key", target="door")
+        answer = self.b.post("/api/exchange", {"since": 0, "actions": [
+            {"id": "x", "do": "use", "object": "door"}, {"id": "y", "do": "use", "object": "dots"}]})[1]
+        self.assertEqual(answer["results"][1], {"id": "y", "ok": False, "say": ""})
+        self.assertEqual(self.b.post("/api/exchange", {"since": -1})[1]["place"]["name"], "hall")
+
+    def test_game_goes_on_after_a_change_to_a_world(self):
+        self.solve()
+        self.edit("hall", lambda d, t: t.update({"title": "The big hall"}))
+        self.open()
+        self.assertEqual(self.b.post("/api/start")[1]["place"]["texts"]["title"], "The big hall")
+        self.edit("room", lambda d, t: d["objects"]["box"]["state"].update(colour="red"))
+        self.open()
+        self.assertEqual(self.b.post("/api/start")[1]["place"]["name"], "room")
+
+    def test_journeys_that_lead_nowhere_are_refused(self):
+        for effect in ({"travel": "attic"}, {"travel": "hall", "arrive": "nobody"}, {"travel": "../hall"}):
+            self.edit("room", lambda d, t: next(r for r in d["rules"] if any("travel" in e for e in r.get("then", []))).update(then=[effect]))
+            with self.assertRaises(WorldError):
+                self.open()
+
+
 class FetchTest(unittest.TestCase):
     """Fetches from a small stand-in for GitHub, which redirects to a download address like the real one."""
 
@@ -401,8 +496,8 @@ class FetchTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.api = f"http://127.0.0.1:{server.server_port}"
 
-    def fetch(self, repository="me/worlds", branch="", token="secret"):
-        return list(fetch(repository, branch, token, self.into, self.api, waits=(0,)))
+    def fetch(self, repository="me/worlds", branch="", token="secret", need=""):
+        return list(fetch(repository, branch, token, self.into, need, self.api, waits=(0,)))
 
     def test_installs_only_what_has_changed(self):
         self.assertIn("demo: installed", self.fetch()[0])
@@ -451,7 +546,7 @@ class FetchTest(unittest.TestCase):
             out, begin = io.StringIO(), time.time()
             with (mock.patch("escape.fetch.TIME_LIMIT", 1), mock.patch("sys.argv", ["fetch", "me/worlds", f"--into={self.into}", f"--need={need}"]),
                   mock.patch.dict("os.environ", ESCAPE_GITHUB_TOKEN="secret"),
-                  mock.patch("escape.fetch.fetch.__defaults__", (self.api, ())), contextlib.redirect_stdout(out)):
+                  mock.patch("escape.fetch.fetch.__defaults__", ("", self.api, ())), contextlib.redirect_stdout(out)):
                 if code:
                     self.assertRaises(SystemExit, fetch_main)
                 else:
@@ -459,6 +554,33 @@ class FetchTest(unittest.TestCase):
             self.assertIn("took longer", out.getvalue())
             self.assertLess(time.time() - begin, 2.5)
             self.assertEqual(list(self.into.glob(".incoming-*")), [])
+
+    def test_connected_packs_change_together_or_not_at_all(self):
+        self.fetch(need="demo")
+        shutil.copytree(DEMO, self.repo / "hall")
+        data = json.loads((DEMO / "world.json").read_text())
+        data["rules"][0]["then"] = [{"travel": "hall"}]
+        (self.repo / "demo" / "world.json").write_text(json.dumps(data))
+        self.assertEqual(len([line for line in self.fetch(need="demo") if "installed" in line]), 2)
+        before = (self.into / "demo").resolve()
+        data["rules"][0]["then"] = [{"travel": "attic"}]
+        (self.repo / "demo" / "world.json").write_text(json.dumps(data))
+        with self.assertRaisesRegex(FetchError, "attic"):
+            self.fetch(need="demo")
+        self.assertEqual((self.into / "demo").resolve(), before)
+        # The hall is a sound pack, but its picture would be missing after the move.
+        data["rules"][0]["then"] = [{"travel": "hall"}]
+        data["rules"][0].pop("say", None)
+        (self.repo / "demo" / "world.json").write_text(json.dumps(data))
+        (self.repo / "hall" / "images" / "key.png").rename(self.repo / "key.png")
+        (self.repo / "hall" / "images" / "key.png").symlink_to("../../key.png")
+        with self.assertRaisesRegex(FetchError, "link"):
+            self.fetch(need="demo")
+        self.assertEqual((self.into / "demo").resolve(), before)
+
+    def test_needed_pack_is_installed_last(self):
+        shutil.copytree(DEMO, self.repo / "hall")
+        self.assertEqual([line.split(":")[0] for line in self.fetch(need="demo")], ["hall", "demo"])
 
     def test_broken_pack_does_not_stop_the_others(self):
         shutil.copytree(DEMO, self.repo / "broken")

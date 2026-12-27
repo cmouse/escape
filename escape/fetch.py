@@ -24,6 +24,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .game import Game
 from .install import adopt
 from .world import WorldError
 
@@ -74,8 +75,11 @@ def check_links(pack):
             raise WorldError(f"{path.name} is a link to something outside the pack.")
 
 
-def fetch(repository, branch, token, into, api=API, waits=(2, 5)):
-    """Installs the packs that have changed. Yields a line of text about each pack."""
+def fetch(repository, branch, token, into, need="", api=API, waits=(2, 5)):
+    """Installs the packs that have changed. Yields a line of text about each pack.
+
+    The needed pack and all that can be reached from it are updated together or not at all, so they always match.
+    """
     into = Path(into)
     for left_over in into.glob(".incoming-*"):
         shutil.rmtree(left_over, ignore_errors=True)
@@ -92,6 +96,18 @@ def fetch(repository, branch, token, into, api=API, waits=(2, 5)):
             packs = sorted(p.parent for p in Path(incoming).glob("*/*/world.json"))
             if not packs:
                 raise FetchError("The repository has no folder with a world.json.")
+            first, connected = next((pack for pack in packs if pack.name == need), None), {}
+            if first:
+                try:
+                    connected = Game(first).worlds
+                    for name in connected:
+                        check_links(first.parent / name)
+                except WorldError as err:
+                    raise FetchError(f"Everything stays as it was, because the game would not start. {err}") from None
+            # Only quick local work remains, and stopping halfway would leave packs that do not match.
+            signal.alarm(0)
+            # The needed pack comes last, when everything it leads to is in place.
+            packs.sort(key=lambda pack: (pack.name == need, pack.name))
             for pack in packs:
                 name = pack.name
                 try:
@@ -101,6 +117,8 @@ def fetch(repository, branch, token, into, api=API, waits=(2, 5)):
                     else:
                         yield f"{name}: installed in {adopt(pack, name, into)}"
                 except (WorldError, OSError) as err:
+                    if name in connected:
+                        raise FetchError(f"{name} could not be installed. {err}") from None
                     yield f"{name}: refused, so an older version stays in use. {err}"
             return
 
@@ -119,7 +137,7 @@ def main():
     signal.signal(signal.SIGALRM, give_up)
     signal.alarm(TIME_LIMIT)
     try:
-        for line in fetch(a.repository, a.branch, os.environ.get("ESCAPE_GITHUB_TOKEN", "").strip(), a.into):
+        for line in fetch(a.repository, a.branch, os.environ.get("ESCAPE_GITHUB_TOKEN", "").strip(), a.into, a.need):
             print(line, flush=True)
     except Exception as err:  # whatever went wrong, the game can still start with the packs it has
         print(f"No packs fetched from {a.repository}. {err if isinstance(err, FetchError) else repr(err)}", flush=True)
