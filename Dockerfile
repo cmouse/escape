@@ -6,5 +6,4 @@ COPY escape ./escape
 ENV PYTHONDONTWRITEBYTECODE=1 ESCAPE_DATABASE=/data/playthroughs.sqlite3
 USER 10001
 EXPOSE 8000
-# One process with threads: the game state is a single SQLite file.
-CMD ["gunicorn", "--bind=0.0.0.0:8000", "--workers=1", "--threads=8", "--worker-tmp-dir=/dev/shm", "--no-control-socket", "--access-logfile=-", "escape.wsgi"]
+CMD ["sh", "escape/start.sh"]

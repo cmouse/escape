@@ -15,6 +15,8 @@ spec:
   template:
     metadata:
       labels: *labels
+      annotations:
+        kubectl.kubernetes.io/default-container: escape
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -22,28 +24,10 @@ spec:
         runAsUser: 10001
         fsGroup: 10001
         seccompProfile: {type: RuntimeDefault}
-      initContainers:
-        # Waits until the world pack is on the volume. New packs are copied in through this container.
-        - name: world
-          image: &image "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["sh", "-c"]
-          args:
-            - |
-              while {{ if .Values.world.upload }}true{{ else }}[ ! -f "/worlds/$WORLD/world.json" ]{{ end }}; do
-                echo "Waiting for the world pack in /worlds/$WORLD"; sleep 5
-              done
-          env:
-            - {name: WORLD, value: {{ $world | quote }}}
-          securityContext: &locked
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: {drop: [ALL]}
-          volumeMounts:
-            - {name: worlds, mountPath: /worlds}
       containers:
+        # Waits until its world pack is on the volume, then runs the game.
         - name: escape
-          image: *image
+          image: &image "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
             - {name: ESCAPE_WORLD, value: "/worlds/{{ $world }}"}
@@ -53,17 +37,36 @@ spec:
             - {name: ESCAPE_PROXIES, value: {{ .Values.proxies | quote }}}
           ports:
             - {name: http, containerPort: 8000}
+          # Allows a day for the first world pack to arrive. The other probes begin after this one succeeds.
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 17280
           readinessProbe:
             httpGet: {path: /healthz, port: http}
           livenessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 30
           resources: {{- toYaml .Values.resources | nindent 12 }}
-          securityContext: *locked
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: worlds, mountPath: /worlds, readOnly: true}
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
+        # World packs are installed through this container, because the game cannot write to the volume.
+        - name: world
+          image: *image
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c", "trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done"]
+          resources:
+            requests: {cpu: 1m, memory: 8Mi}
+            limits: {memory: 128Mi}
+          securityContext: *locked
+          volumeMounts:
+            - {name: worlds, mountPath: /worlds}
       volumes:
         - name: worlds
           persistentVolumeClaim:

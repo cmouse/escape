@@ -2,6 +2,7 @@
 import io
 import json
 import shutil
+import tarfile
 import tempfile
 import time
 import unittest
@@ -9,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from escape.app import App
+from escape.install import install
 from escape.world import World, WorldError
 
 DEMO = Path(__file__).parent.parent / "worlds" / "demo"
@@ -202,6 +204,7 @@ class PackTest(unittest.TestCase):
             "dots_10": lambda d, t: d["random"]["dots.n"].append(10),
             "no text title": lambda d, t: t.pop("title"),
             "enter needs digits": lambda d, t: d["objects"]["box"]["show"][0]["click"][0].pop("digits"),
+            "malformed": lambda d, t: d.update(objects=[]),
         }.items():
             with self.assertRaises(WorldError, msg=reason) as caught:
                 self.load(change)
@@ -226,6 +229,44 @@ class PackTest(unittest.TestCase):
         self.assertNotIn("vault", json.dumps(world.visible(state, str)))
         state["objects"]["door"]["open"] = True
         self.assertIn("vault", world.visible(state, str)[1])
+
+
+class InstallTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.into = Path(folder.name)
+
+    def archive(self, leave_out=None):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as tar:
+            tar.add(DEMO, ".", filter=lambda m: None if leave_out and m.name.endswith(leave_out) else m)
+        out.seek(0)
+        return out
+
+    def test_new_version_leaves_the_running_game_alone(self):
+        install(self.archive(), "pack", self.into)
+        running = World(self.into / "pack")
+        second = install(self.archive(), "pack", self.into)
+        self.assertNotEqual(running.folder, second.resolve())
+        self.assertTrue((running.folder / "world.json").is_file())
+        self.assertEqual((self.into / "pack").resolve(), second.resolve())
+
+    def test_plain_folder_is_kept_and_replaced(self):
+        shutil.copytree(DEMO, self.into / "pack")
+        install(self.archive(), "pack", self.into)
+        self.assertTrue((self.into / "pack").is_symlink())
+        self.assertEqual(len(list(self.into.glob("pack@before-*"))), 1)
+
+    def test_broken_pack_and_bad_names_change_nothing(self):
+        first = install(self.archive(), "pack", self.into)
+        with self.assertRaises(WorldError):
+            install(self.archive(leave_out="key.png"), "pack", self.into)
+        self.assertEqual({p.name for p in self.into.iterdir()}, {"pack", first.name})
+        for name in ("../up", "a/b", "", ".x", "a@b"):
+            with self.assertRaises(WorldError):
+                install(self.archive(), name, self.into)
+        self.assertEqual((self.into / "pack").resolve(), first.resolve())
 
 
 if __name__ == "__main__":

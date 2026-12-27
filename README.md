@@ -59,17 +59,18 @@ helm install escape chart --namespace escape --create-namespace --set world.name
 
 The chart creates an Istio Gateway for that host on port 80. To use an existing gateway that already accepts the host, set `route.gateway.name` and `route.gateway.namespace`. For the Kubernetes Gateway API, also set `route.kind=HTTPRoute`.
 
-The pod waits until a world pack is on its volume. Copy one in, and rename it last so that the game never sees half a pack:
+The game waits until its world pack is on the volume. Packs are installed through the pod's `world` container, also while a game is running:
 
 ```
-POD=$(kubectl get pod -n escape -l app.kubernetes.io/instance=escape -o name)
-tar -C worlds/mypack -c . | kubectl exec -i -n escape $POD -c world -- sh -c \
-  'rm -rf /worlds/new && mkdir /worlds/new && tar -x --no-same-owner -C /worlds/new && rm -rf /worlds/mypack && mv /worlds/new /worlds/mypack'
+tar -C worlds/mypack -c . | kubectl exec -i -n escape deployment/escape -c world -- python3 -m escape.install mypack
 ```
 
-To replace the pack later, run `helm upgrade escape chart --namespace escape --reuse-values --set world.upload=true`, copy the pack as above, then upgrade again with `world.upload=false`. The game is offline in between.
+A broken pack is refused, and the old version stays in use. The game keeps the version it started with, so tell it about the new one:
 
-To run a newer build of the framework, restart the pod: `kubectl rollout restart deployment/escape -n escape`.
+- **To use a new version of the same pack,** restart the game: `kubectl rollout restart deployment/escape -n escape`. This also fetches a newer build of the framework.
+- **To switch to another pack,** install it, then run `helm upgrade escape chart -n escape --reuse-values --set world.name=otherpack`.
+
+Both end the games in progress. Every version stays on the volume as `mypack@DATE`, and `mypack` is a link to the one in use. `ls -l /worlds` shows which one that is, so keep it if you delete others to save space.
 
 An Apache in front of the Istio gateway must keep the host name:
 

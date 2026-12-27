@@ -5,7 +5,6 @@ image:
 
 world:
   name: ""                # required: folder on the volume that holds the world pack
-  upload: false           # true keeps the pod waiting, so a new pack can be copied in
   existingClaim: ""       # use this claim instead of creating one
   size: 1Gi
   storageClass: ""        # the cluster's default when empty

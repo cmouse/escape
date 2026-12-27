@@ -20,19 +20,26 @@ class WorldError(Exception):
 
 class World:
     def __init__(self, folder):
-        self.folder = Path(folder)
+        # Follow links now, so that a running game keeps its version when a newer one is installed.
+        self.folder = Path(folder).resolve()
         self.data = self._json("world.json")
         self.texts = self._json("texts.en.json")
         self.sprites = self._json("images/sprites.json")
         self.objects = self.data.get("objects", {})
         self.views = self.data.get("views", {})
-        self._check()
+        try:
+            self._check()
+        except (AttributeError, KeyError, TypeError, ValueError) as err:
+            raise WorldError(f"world.json is malformed: {err!r}") from err
 
     def _json(self, name):
         try:
-            return json.loads((self.folder / name).read_text("utf-8"))
+            data = json.loads((self.folder / name).read_text("utf-8"))
         except (OSError, ValueError) as err:
-            raise WorldError(f"{self.folder / name}: {err}") from err
+            raise WorldError(f"{name}: {err}") from err
+        if not isinstance(data, dict):
+            raise WorldError(f"{name}: must hold a JSON object")
+        return data
 
     # ---- checking -------------------------------------------------------
 
