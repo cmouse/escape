@@ -80,6 +80,19 @@ class AppTest(unittest.TestCase):
         answer = self.b.post("/api/start")[1]
         self.assertIn("key", answer["world"])
 
+    def test_changed_world_starts_fresh_games(self):
+        self.b.post("/api/start")
+        self.b.act("enter", "box", value=self.code())
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = Path(tmp) / "pack"
+            shutil.copytree(DEMO, pack)
+            data = json.loads((pack / "world.json").read_text())
+            data["objects"]["box"]["state"]["colour"] = "red"
+            (pack / "world.json").write_text(json.dumps(data))
+            self.b.app = App(pack, self.db)
+            self.assertEqual(self.b.post("/api/exchange", {"since": 0})[0], 401)
+            self.assertNotIn("key", self.b.post("/api/start")[1]["world"])
+
     def test_hidden_things_stay_hidden(self):
         status, _, data = self.b.request("POST", "/api/start", b"{}")
         self.assertNotIn(b"key", data)
@@ -95,6 +108,14 @@ class AppTest(unittest.TestCase):
             b.post("/api/start")
             codes.add(self.code(b))
         self.assertGreater(len(codes), 3)
+
+    def test_opened_box_can_be_closed_and_opened_without_the_code(self):
+        self.b.post("/api/start")
+        self.b.act("enter", "box", value=self.code())
+        self.b.act("use", "box")
+        self.assertNotIn("key", self.b.post("/api/start")[1]["world"])
+        self.b.act("use", "box")
+        self.assertIn("key", self.b.post("/api/start")[1]["world"])
 
     def test_repeated_action_is_applied_once(self):
         self.b.post("/api/start")
@@ -196,7 +217,7 @@ class PackTest(unittest.TestCase):
     def test_broken_packs_are_refused_with_the_reason(self):
         for reason, change in {
             "box.opne": lambda d, t: d["rules"][0].update({"if": {"box.opne": False}}),
-            "no.such.text": lambda d, t: d["rules"][1].update(say="no.such.text"),
+            "no.such.text": lambda d, t: d["rules"][0].update(say="no.such.text"),
             "box.shut": lambda d, t: d["objects"]["key"].update(visible_if={"box.shut": True}),
             "needs an icon": lambda d, t: d["objects"]["key"].pop("icon"),
             "rules: missing": lambda d, t: d.pop("rules"),

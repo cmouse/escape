@@ -61,6 +61,7 @@
     },
     "box": {
       "state": {
+        "locked": true,
         "open": false
       },
       "show": [
@@ -87,7 +88,7 @@
           "click": [
             {
               "if": {
-                "box.open": false
+                "box.locked": true
               },
               "do": "enter",
               "digits": "1"
@@ -195,9 +196,41 @@
       "do": "enter",
       "object": "box",
       "if": {
-        "box.open": false
+        "box.locked": true
       },
       "value": "{dots.n}",
+      "then": [
+        {
+          "set": "box.locked",
+          "to": false
+        },
+        {
+          "set": "box.open",
+          "to": true
+        }
+      ],
+      "say": "box.open"
+    },
+    {
+      "do": "use",
+      "object": "box",
+      "if": {
+        "box.open": true
+      },
+      "then": [
+        {
+          "set": "box.open",
+          "to": false
+        }
+      ],
+      "say": "box.close"
+    },
+    {
+      "do": "use",
+      "object": "box",
+      "if": {
+        "box.locked": false
+      },
       "then": [
         {
           "set": "box.open",

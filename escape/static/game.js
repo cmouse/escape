@@ -60,7 +60,10 @@ function refresh() {
   const spots = shown().filter(s => s.area).map(s => {
     const xs = s.area.map(p => p[0]), ys = s.area.map(p => p[1]);
     const x = Math.min(...xs), y = Math.min(...ys), sw = Math.max(...xs) - x, sh = Math.max(...ys) - y;
-    const b = button(`${view} ${s.id} ${x},${y}`, s.name, 'spot', () => click(s));
+    const b = button(`${view} ${s.id} ${x},${y}`, s.name, 'spot', e => {
+      // A double-click would open a thing and close it again. Things made for repeated clicks say so.
+      if (e.detail < 2 || (s.click.repeat && !held)) click(s);
+    });
     b.style.cssText = `left:${x / w * 100}%;top:${y / h * 100}%;width:${sw / w * 100}%;height:${sh / h * 100}%`;
     b.style.setProperty('--shape', `polygon(${s.area.map(([px, py]) => `${(px - x) / sw * 100}% ${(py - y) / sh * 100}%`)})`);
     b.onpointerenter = b.onfocus = () => label(s.name);

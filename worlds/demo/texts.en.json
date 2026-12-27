@@ -15,9 +15,10 @@
   "name.key": "key",
   "name.door": "door",
   "look.dots": "Someone has painted {dots.n} squares.",
-  "look.box": "An open box.",
+  "look.box": "A box with a number lock.",
   "look.door": "The door is locked.",
   "box.open": "The box opens.",
+  "box.close": "You close the box.",
   "key.take": "You take the key.",
   "door.open": "The door unlocks."
 }

@@ -37,6 +37,7 @@ class App:
     def __init__(self, world_folder, database, source_url="", https=False, proxies=0):
         self.world = World(world_folder)
         self.store = Store(database)
+        self.store.use_world(hashlib.sha256(json.dumps(self.world.data, sort_keys=True).encode()).hexdigest())
         self.source_url, self.https, self.proxies = source_url, https, proxies
         # Image addresses are keyed hashes, so nobody can guess the name of an undiscovered image.
         self.assets, self.urls = {}, {}

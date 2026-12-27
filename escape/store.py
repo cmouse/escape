@@ -40,6 +40,14 @@ class Store:
             db.execute("INSERT OR IGNORE INTO setting VALUES('asset_secret', ?)", (secrets.token_hex(16),))
             self.asset_secret = db.execute("SELECT value FROM setting WHERE name='asset_secret'").fetchone()[0]
 
+    def use_world(self, fingerprint):
+        """Drop all playthroughs when the world has changed, because their states no longer fit it."""
+        with self.transaction() as db:
+            old = db.execute("SELECT value FROM setting WHERE name='world'").fetchone()
+            if not old or old[0] != fingerprint:
+                db.execute("DELETE FROM playthrough")
+                db.execute("INSERT OR REPLACE INTO setting VALUES('world', ?)", (fingerprint,))
+
     @contextlib.contextmanager
     def transaction(self):
         """One write transaction. It is undone completely if anything fails."""

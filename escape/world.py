@@ -194,7 +194,7 @@ class World:
             click = self._pick(show.get("click", [{"do": "use"}]), state)
             if show.get("area") and click:
                 out["area"] = show["area"]
-                out["click"] = {k: click[k] for k in ("do", "goto", "digits") if k in click}
+                out["click"] = {k: click[k] for k in ("do", "goto", "digits", "repeat") if k in click}
             if len(out) > 2:
                 seen["show"].append(out)
         return seen if seen["show"] else None

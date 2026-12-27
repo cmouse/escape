@@ -31,7 +31,7 @@ POST /api/exchange
 - If `since` is unknown, the answer holds the whole visible `world` instead of `changes`.
 - Exchanges are limited to 2 per second with bursts of 5, and new games to 10 per hour for each address. Over the limit the answer is `429` with `Retry-After`, and the browser waits and repeats.
 - After 5 wrong codes in a minute a lock jams: it refuses every code until the minute has passed.
-- Playthroughs are temporary. They are deleted after a day without use, and the browser forgets its own when it closes.
+- Playthroughs are temporary. They end when the world's rules change, and are deleted after a day without use, and the browser forgets its own when it closes.
 
 ## World packs
 
@@ -47,6 +47,7 @@ A world pack is a folder of data. `worlds/demo` is a small complete example, and
 - **Random codes.** `"random": {"dots.n": [1, 2, 3]}` picks a value for each playthrough. A rule's `"value": "{dots.n}"` accepts it, a picture named `dots_{n}` shows it, and a text can say it with `{dots.n}`.
 - **Conditions.** `"if": {"box.open": true}` tests an object's state. `{"same_as": "other.key"}` compares two states.
 - **Effects.** `set` a state, `add` to one within a range, `move` an object to `world`, `inventory` or `gone`, or `finish` the game.
+- **Double-clicks** count as one click, unless the click has `"repeat": true`.
 - **Triggers** are rules that fire as soon as their condition is true.
 
 ## Kubernetes
