@@ -1,4 +1,7 @@
 {{- $world := required "Set world.name to the folder of your world pack" .Values.world.name }}
+{{- /* Values kept from an older release may lack "source" and "games". */}}
+{{- $source := .Values.world.source | default dict }}
+{{- $image := printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) | quote }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,10 +27,36 @@ spec:
         runAsUser: 10001
         fsGroup: 10001
         seccompProfile: {type: RuntimeDefault}
+      {{- if $source.repository }}
+      initContainers:
+        # The only container that sees the token. If GitHub cannot be reached, the packs on the volume stay in use.
+        - name: fetch
+          image: {{ $image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [python3, -m, escape.fetch]
+          args:
+            - {{ $source.repository | quote }}
+            - {{ printf "--branch=%s" ($source.branch | default "") | quote }}
+            - {{ printf "--need=%s" $world | quote }}
+          {{- if $source.secret }}
+          env:
+            - name: ESCAPE_GITHUB_TOKEN
+              valueFrom:
+                # Optional, so that a missing Secret does not stop a game that has its packs already.
+                secretKeyRef: {name: {{ $source.secret | quote }}, key: {{ $source.secretKey | default "token" | quote }}, optional: true}
+          {{- end }}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: worlds, mountPath: /worlds}
+      {{- end }}
       containers:
         # Waits until its world pack is on the volume, then runs the game.
         - name: escape
-          image: &image "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          image: {{ $image }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
             - {name: ESCAPE_WORLD, value: "/worlds/{{ $world }}"}
@@ -58,7 +87,7 @@ spec:
             - {name: tmp, mountPath: /tmp}
         # World packs are installed through this container, because the game cannot write to the volume.
         - name: world
-          image: *image
+          image: {{ $image }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["sh", "-c", "trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done"]
           resources:

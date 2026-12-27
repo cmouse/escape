@@ -8,6 +8,12 @@ world:
   existingClaim: ""       # use this claim instead of creating one
   size: 1Gi
   storageClass: ""        # the cluster's default when empty
+  # Fetch the packs from a GitHub repository every time the pod starts. Each pack is a folder at its top level.
+  source:
+    repository: ""        # OWNER/REPOSITORY; nothing is fetched when empty
+    branch: ""            # the repository's default branch when empty
+    secret: ""            # name of an existing Secret with the token for a private repository
+    secretKey: token
 
 # The SQLite file with the games in progress. Each game is deleted 48 hours after the player's last action.
 games:

@@ -20,19 +20,23 @@ from .world import World, WorldError
 
 def install(archive, name, into):
     """Returns the folder that now holds the pack."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name):
-        raise WorldError("Use only letters, digits, - and _ in the name.")
     into = Path(into)
-    stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}"
-    folder, link = into / f"{name}@{stamp}", into / name
-    # The pack gets its dated name only once it has passed the check.
     with tempfile.TemporaryDirectory(prefix=".incoming-", dir=into) as incoming:
         unpacked = Path(incoming) / "pack"
         unpacked.mkdir()
         with tarfile.open(fileobj=archive, mode="r|*") as tar:
             tar.extractall(unpacked, filter="data")
-        World(unpacked)
-        unpacked.rename(folder)
+        return adopt(unpacked, name, into)
+
+
+def adopt(unpacked, name, into):
+    """Puts an unpacked pack in use, from a folder on the same volume. It gets its dated name only if it passes the check."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name):
+        raise WorldError("Use only letters, digits, - and _ in the name.")
+    World(unpacked)
+    stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}"
+    folder, link = into / f"{name}@{stamp}", into / name
+    unpacked.rename(folder)
     fresh = into / f".{name}@{stamp}"
     fresh.symlink_to(folder.name)
     if link.is_dir() and not link.is_symlink():

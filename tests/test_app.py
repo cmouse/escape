@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import contextlib
+import http.server
 import io
 import json
 import shutil
 import sqlite3
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from escape.app import App
+from escape.fetch import FetchError, fetch, main as fetch_main
 from escape.install import install
 from escape.world import World, WorldError
 
@@ -353,6 +357,116 @@ class InstallTest(unittest.TestCase):
             with self.assertRaises(WorldError):
                 install(self.archive(), name, self.into)
         self.assertEqual((self.into / "pack").resolve(), first.resolve())
+
+
+class FetchTest(unittest.TestCase):
+    """Fetches from a small stand-in for GitHub, which redirects to a download address like the real one."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.into, self.repo = Path(self.tmp.name) / "worlds", Path(self.tmp.name) / "repo"
+        self.into.mkdir()
+        shutil.copytree(DEMO, self.repo / "demo")
+        (self.repo / "README.md").write_text("Not a pack")
+        self.seen, self.outages, self.delay = [], 0, 0
+        test = self
+
+        class GitHub(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                test.seen.append((self.path, self.headers.get("Authorization")))
+                if test.outages:
+                    test.outages -= 1
+                    self.send_error(503)
+                    return
+                if self.path.startswith("/repos/"):
+                    known = self.path.startswith("/repos/me/worlds/tarball") and self.headers.get("Authorization") == "Bearer secret"
+                    self.send_response(302 if known else 404)
+                    self.send_header("Location", "/download")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.end_headers()
+                time.sleep(test.delay)
+                with tarfile.open(fileobj=self.wfile, mode="w|gz") as tar:
+                    tar.add(test.repo, "me-worlds-abc123")
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHub)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.api = f"http://127.0.0.1:{server.server_port}"
+
+    def fetch(self, repository="me/worlds", branch="", token="secret"):
+        return list(fetch(repository, branch, token, self.into, self.api, waits=(0,)))
+
+    def test_installs_only_what_has_changed(self):
+        self.assertIn("demo: installed", self.fetch()[0])
+        self.assertEqual(World(self.into / "demo").data["start"], World(DEMO).data["start"])
+        self.assertEqual(self.fetch(branch="feature/x"), ["demo: unchanged"])
+        self.assertEqual(self.seen[2][0], "/repos/me/worlds/tarball/feature/x")
+        with (self.repo / "demo" / "texts.en.json").open("a") as f:
+            f.write("\n")
+        self.assertIn("demo: installed", self.fetch()[0])
+        self.assertEqual(len(list(self.into.glob("demo@*"))), 2)
+        self.assertEqual(list(self.into.glob(".incoming-*")), [])
+
+    def test_download_address_does_not_get_the_token(self):
+        self.fetch()
+        self.assertEqual(self.seen, [("/repos/me/worlds/tarball", "Bearer secret"), ("/download", None)])
+
+    def test_failures_leave_the_packs_alone(self):
+        self.fetch()
+        before = (self.into / "demo").resolve()
+        for wrong in ({"token": "bad"}, {"repository": "me/other"}, {"repository": "../x/y"}, {"token": "a\nb"}):
+            with self.assertRaises(FetchError) as caught:
+                self.fetch(**wrong)
+            self.assertNotIn("a\nb", str(caught.exception))
+        self.api = "http://127.0.0.1:9"
+        with self.assertRaises(FetchError):
+            self.fetch()
+        self.assertEqual((self.into / "demo").resolve(), before)
+
+    def test_tries_again_after_a_passing_problem(self):
+        self.outages = 1
+        self.assertIn("demo: installed", self.fetch()[0])
+        self.outages = 2
+        with self.assertRaises(FetchError):
+            self.fetch()
+
+    def test_pack_with_links_to_the_outside_is_refused(self):
+        (self.repo / "demo" / "images" / "key.png").rename(self.repo / "key.png")
+        (self.repo / "demo" / "images" / "key.png").symlink_to("../../key.png")
+        (self.repo / "twin").symlink_to("demo")
+        self.assertEqual(["refused" in line for line in self.fetch()], [True, True])
+
+    def test_slow_download_does_not_hold_up_the_game(self):
+        self.fetch()
+        self.delay = 3
+        for need, code in (("demo", None), ("other", 1)):
+            out, begin = io.StringIO(), time.time()
+            with (mock.patch("escape.fetch.TIME_LIMIT", 1), mock.patch("sys.argv", ["fetch", "me/worlds", f"--into={self.into}", f"--need={need}"]),
+                  mock.patch.dict("os.environ", ESCAPE_GITHUB_TOKEN="secret"),
+                  mock.patch("escape.fetch.fetch.__defaults__", (self.api, ())), contextlib.redirect_stdout(out)):
+                if code:
+                    self.assertRaises(SystemExit, fetch_main)
+                else:
+                    fetch_main()
+            self.assertIn("took longer", out.getvalue())
+            self.assertLess(time.time() - begin, 2.5)
+            self.assertEqual(list(self.into.glob(".incoming-*")), [])
+
+    def test_broken_pack_does_not_stop_the_others(self):
+        shutil.copytree(DEMO, self.repo / "broken")
+        (self.repo / "broken" / "world.json").write_text("{}")
+        broken, demo = self.fetch()
+        self.assertIn("broken: refused", broken)
+        self.assertIn("demo: installed", demo)
+        self.assertFalse((self.into / "broken").exists())
 
 
 if __name__ == "__main__":

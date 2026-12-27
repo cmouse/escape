@@ -61,7 +61,21 @@ helm install escape chart --namespace escape --create-namespace --set world.name
 
 The chart creates an Istio Gateway for that host on port 80. To use an existing gateway that already accepts the host, set `route.gateway.name` and `route.gateway.namespace`. For the Kubernetes Gateway API, also set `route.kind=HTTPRoute`.
 
-The game waits until its world pack is on the volume. Packs are installed through the pod's `world` container, also while a game is running:
+### Fetching packs from GitHub
+
+The pod can fetch the packs from a GitHub repository, public or private, every time it starts. Each folder at the top of the repository that has a `world.json` is a pack. Set `world.source.repository=OWNER/REPOSITORY`, and `world.source.branch` if it is not the default branch.
+
+For a private repository, make a fine-grained personal access token that has only the **Contents: Read-only** permission, for that repository alone. Put it in a Secret and name the Secret in `world.source.secret`. This `bash` command asks for the token, so it does not end up in the shell's history:
+
+```
+read -rsp 'Token: ' T && printf %s "$T" | kubectl create secret generic escape-worlds-token -n escape --from-file=token=/dev/stdin; unset T
+```
+
+Only the container that fetches the packs sees the token. After a push, restart the game to use the new version. A pack that is broken, or that links to files outside its own folder, is refused. If GitHub cannot be reached, the game starts with the packs it already has. `kubectl logs -n escape deployment/escape -c fetch` shows what happened.
+
+### Installing packs by hand
+
+Without a source repository, the game waits until its world pack is on the volume. Packs are installed through the pod's `world` container, also while a game is running:
 
 ```
 tar -C worlds/mypack -c . | kubectl exec -i -n escape deployment/escape -c world -- python3 -m escape.install mypack
@@ -71,6 +85,8 @@ A broken pack is refused, and the old version stays in use. The game keeps the v
 
 - **To use a new version of the same pack,** restart the game: `kubectl rollout restart deployment/escape -n escape`. This also fetches a newer build of the framework.
 - **To switch to another pack,** install it, then run `helm upgrade escape chart -n escape --reuse-values --set world.name=otherpack`.
+
+### Updates and games in progress
 
 Games in progress survive a restart, and an update too if they still fit the new version. They are in an SQLite file on a volume of their own, which must not be a network file system such as NFS. Switching to another pack ends them. Every version stays on the volume as `mypack@DATE`, and `mypack` is a link to the one in use. `ls -l /worlds` shows which one that is, so keep it if you delete others to save space.
 
