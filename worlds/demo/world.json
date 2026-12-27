@@ -7,7 +7,14 @@
   "start": "room",
   "views": {
     "room": {
-      "background": "bg_room"
+      "background": "bg_room",
+      "lean": {
+        "steps": 2,
+        "center": [
+          160,
+          100
+        ]
+      }
     }
   },
   "random": {
@@ -55,6 +62,12 @@
                 "dots_{n}"
               ]
             }
+          ],
+          "at": [
+            -2,
+            -1,
+            1,
+            2
           ]
         }
       ]
@@ -184,6 +197,42 @@
               },
               "frames": [
                 "door_open"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "pillar": {
+      "show": [
+        {
+          "view": "room",
+          "z": 5,
+          "lean": {
+            "slide": -45
+          },
+          "area": [
+            [
+              224,
+              0
+            ],
+            [
+              286,
+              0
+            ],
+            [
+              286,
+              185
+            ],
+            [
+              224,
+              185
+            ]
+          ],
+          "images": [
+            {
+              "frames": [
+                "pillar"
               ]
             }
           ]

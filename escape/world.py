@@ -84,6 +84,9 @@ class World:
             need(view.get("background") in self.sprites, f"view {name}: missing background image")
             for key in ("left", "right", "back"):
                 need(view.get(key) is None or view[key] in self.views, f"view {name}: {key} leads to no view")
+            if "lean" in view:
+                need(view["lean"].get("steps") in range(1, 10), f"view {name}: lean needs steps from 1 to 9")
+                need(self._numbers(view["lean"].get("center"), 2), f"view {name}: lean needs a center")
         for picture in self.sprites:
             need((self.folder / "images" / f"{picture}.png").is_file(), f"images: {picture}.png is missing")
         for name, obj in self.objects.items():
@@ -95,6 +98,7 @@ class World:
             self._check_condition(obj.get("visible_if"), f"object {name}", need)
             for show in obj.get("show", []):
                 need(show.get("view") in self.views, f"object {name}: shown in unknown view")
+                self._check_lean(show, f"object {name}", need)
                 for variant in show.get("images", []):
                     self._check_condition(variant.get("if"), f"object {name}", need)
                     for frame in variant.get("frames", []):
@@ -130,6 +134,24 @@ class World:
                     need("finished" in self.texts, "no text finished")
         if problems:
             raise WorldError("world.json has problems:\n  " + "\n  ".join(problems))
+
+    @staticmethod
+    def _numbers(values, count):
+        return isinstance(values, list) and len(values) == count and all(type(v) in (int, float) for v in values)
+
+    def _check_lean(self, show, where, need):
+        steps = self.views.get(show.get("view"), {}).get("lean", {}).get("steps", 0)
+        need(steps or not {"lean", "home", "at"} & show.keys(), f"{where}: the view does not lean")
+        lean = show.get("lean", {})
+        need(lean.keys() <= {"slide", "stretch", "slant"} and self._numbers(list(lean.values()), len(lean)), f"{where}: bad lean")
+        if isinstance(show.get("home"), str):
+            self._check_condition({show["home"]: None}, where, need)
+            name, _, key = show["home"].partition(".")
+            if key in self.objects.get(name, {}).get("state", {}):
+                need(all(type(v) is int for v in self._possible(name, key)), f"{where}: home must be a whole number")
+        else:
+            need(type(show.get("home", 0)) is int, f"{where}: bad home")
+        need(all(type(at) is int and abs(at) <= steps for at in show.get("at", [])), f"{where}: at has a position that the view does not reach")
 
     def _pictures(self, name, frame, need):
         """Every image name that a frame such as dots_{n} can stand for, as far as the pack shows."""
@@ -230,7 +252,12 @@ class World:
             if show.get("area") and click:
                 out["area"] = show["area"]
                 out["click"] = {k: click[k] for k in ("do", "goto", "digits", "repeat") if k in click}
-            if len(out) > 2:
+            if "image" in out or "area" in out:
+                home = show.get("home", 0)
+                if "lean" in show:
+                    out["lean"] = {**show["lean"], "home": self._value(home, state) if isinstance(home, str) else home}
+                if "at" in show:
+                    out["at"] = show["at"]
                 seen["show"].append(out)
         return seen if seen["show"] else None
 

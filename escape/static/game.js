@@ -8,6 +8,7 @@ let game;                 // what /api/start returned; its place and views chang
 let world = {};           // the objects the player can see
 let revision = 0;
 let view, held = null;    // current view, selected inventory object
+let lean = 0, leaning = 0; // how many steps the player leans to the right, and how far the picture has followed
 let queue = [], sending = false, restarting = false;
 
 // ---- pictures ---------------------------------------------------------
@@ -29,22 +30,33 @@ const shown = () => Object.entries(world)
   .flatMap(([id, o]) => (o.show || []).filter(s => s.view === view).map(s => ({ id, name: o.name, ...s })))
   .sort((a, b) => a.z - b.z);
 
+/** How far a layer moves sideways for a lean: the x of a point [x, y] becomes x * a + y * c + e. */
+function shift(layer, position) {
+  const { slide = 0, stretch = 0, slant = 0, home = 0 } = layer.lean || {}, [cx, cy] = game.views[view].lean?.center || [0, 0];
+  const d = position - home;
+  return { a: 1 + d * stretch, c: d * slant, e: d * (slide - stretch * cx - slant * cy) };
+}
+
 let lastFrame = '';
 function draw() {
   if (!game) return;
-  const layers = [{ frames: [game.views[view].background], x: 0, y: 0 }, ...shown().filter(s => s.image).map(s => s.image)];
+  const layers = [{ frames: [game.views[view].background], x: 0, y: 0 }, ...shown().filter(s => s.image).map(s => ({ ...s.image, lean: s.lean }))];
   const now = calm.matches ? 0 : performance.now();
-  const list = layers.map(l => [picture(l.frames[l.frames.length > 1 ? Math.floor(now / l.ms) % l.frames.length : 0]), l.x, l.y]);
+  const list = layers.map(l => [picture(l.frames[l.frames.length > 1 ? Math.floor(now / l.ms) % l.frames.length : 0]), l.x, l.y, shift(l, leaning)]);
   // Load all frames of a loop at once, so it does not flicker the first time round.
   layers.forEach(l => l.frames.forEach(picture));
   const ready = list.filter(([img]) => img.complete && img.naturalWidth);
   // Keep the old picture until every layer of the new one has arrived.
   if (ready.length < list.length) return;
-  const frame = JSON.stringify(list.map(([img, x, y]) => [img.src, x, y]));
+  const frame = JSON.stringify(list.map(([img, x, y, by]) => [img.src, x, y, by]));
   if (frame === lastFrame) return;
   lastFrame = frame;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  for (const [img, x, y] of list) ctx.drawImage(img, x, y);
+  for (const [img, x, y, { a, c, e }] of list) {
+    ctx.setTransform(a, 0, c, 1, e, 0);
+    ctx.drawImage(img, x, y);
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 setInterval(draw, 80);
 
@@ -56,15 +68,16 @@ function refresh() {
   if (held && world[held]?.location !== 'inventory') { held = null; label(''); }
   if (!game.views[view]) view = game.place.start;
   const [w, h] = game.place.size, v = game.views[view];
-  const spots = shown().filter(s => s.area).map(s => {
-    const xs = s.area.map(p => p[0]), ys = s.area.map(p => p[1]);
+  const spots = shown().filter(s => s.area && (!s.at || s.at.includes(lean))).map(s => {
+    const { a, c, e } = shift(s, lean), area = s.area.map(([px, py]) => [px * a + py * c + e, py]);
+    const xs = area.map(p => p[0]), ys = area.map(p => p[1]);
     const x = Math.min(...xs), y = Math.min(...ys), sw = Math.max(...xs) - x, sh = Math.max(...ys) - y;
-    const b = button(`${view} ${s.id} ${x},${y}`, s.name, 'spot', e => {
+    const b = button(`${view} ${s.id} ${s.area[0]} ${s.at || ''}`, s.name, 'spot', e => {
       // A double-click would open a thing and close it again. Things made for repeated clicks say so.
       if (e.detail < 2 || (s.click.repeat && !held)) click(s);
     });
     b.style.cssText = `left:${x / w * 100}%;top:${y / h * 100}%;width:${sw / w * 100}%;height:${sh / h * 100}%`;
-    b.style.setProperty('--shape', `polygon(${s.area.map(([px, py]) => `${(px - x) / sw * 100}% ${(py - y) / sh * 100}%`)})`);
+    b.style.setProperty('--shape', `polygon(${area.map(([px, py]) => `${(px - x) / sw * 100}% ${(py - y) / sh * 100}%`)})`);
     b.onpointerenter = b.onfocus = () => label(s.name);
     b.onpointerleave = b.onblur = () => label('');
     return b;
@@ -87,6 +100,14 @@ function refresh() {
     if (!b.firstChild) b.append(Object.assign(new Image(), { src: o.icon, alt: '' }));
     return b;
   }));
+  const steps = v.lean?.steps || 0;
+  $('lean').hidden = !steps || game.place.finished;
+  $('screen').classList.toggle('leans', !$('lean').hidden);
+  $('lean-at').textContent = Array.from({ length: 2 * steps + 1 }, (_, i) => i - steps === lean ? '●' : '·').join('');
+  $('lean-at').setAttribute('aria-label', lean ? `Leaning ${Math.abs(lean)} of ${steps} to the ${lean < 0 ? 'left' : 'right'}` : 'Standing straight');
+  // Not "disabled", which would take the keyboard focus away at the last step.
+  $('b-left').setAttribute('aria-disabled', lean <= -steps);
+  $('b-right').setAttribute('aria-disabled', lean >= steps);
   draw();
 }
 
@@ -112,11 +133,65 @@ function label(name) {
 
 function go(to) {
   view = to;
+  lean = leaning = 0;
   try { localStorage.setItem('view', to); } catch { /* remembering the view is optional */ }
   canvas.classList.remove('cut'); void canvas.offsetWidth; canvas.classList.add('cut');
   label('');
   refresh();
 }
+
+// ---- leaning ----------------------------------------------------------
+
+// Leaning changes only the angle, so it stays in the browser like turning to another view.
+function leanTo(position) {
+  const steps = $('lean').hidden ? 0 : game.views[view].lean.steps;
+  position = Math.max(-steps, Math.min(steps, position));
+  if (position === lean) return;
+  const button = $(position < lean ? 'b-left' : 'b-right'), focused = $('spots').contains(document.activeElement);
+  lean = position;
+  label('');
+  refresh();
+  // What had the keyboard focus may be out of sight now.
+  if (focused && document.activeElement === document.body) button.focus();
+  if (calm.matches) { leaning = lean; draw(); } else if (!gliding) gliding = requestAnimationFrame(follow);
+}
+
+/** Lets the picture glide to the new position. */
+let followed = 0, gliding = 0;
+function follow(now) {
+  const time = Math.min(50, now - followed);
+  followed = now;
+  gliding = 0;
+  if (leaning === lean) return;
+  leaning += (lean - leaning) * (1 - Math.exp(-time / 60));
+  if (Math.abs(lean - leaning) < .01) leaning = lean;
+  draw();
+  gliding = requestAnimationFrame(follow);
+}
+
+$('b-left').onclick = () => leanTo(lean - 1);
+$('b-right').onclick = () => leanTo(lean + 1);
+addEventListener('keydown', e => {
+  const step = { a: -1, d: 1 }[e.key.toLowerCase()];
+  if (step && game && !e.ctrlKey && !e.metaKey && !e.altKey && !$('lock').open) leanTo(lean + step);
+});
+
+// Dragging the picture leans too. A press that moved is not a click.
+let grip = null, dragged = false;
+$('screen').addEventListener('pointerdown', e => {
+  if (!e.isPrimary || e.button !== 0) return;
+  dragged = false;
+  grip = $('lean').hidden ? null : { x: e.clientX, from: lean };
+});
+addEventListener('pointermove', e => {
+  if (!grip || !e.isPrimary) return;
+  const moved = grip.x - e.clientX;
+  if (Math.abs(moved) > 10) dragged = true;
+  if (dragged) leanTo(grip.from + Math.round(moved / Math.max(20, $('screen').clientWidth / 16)));
+});
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => { if (e.isPrimary) grip = null; });
+// Clicks from the keyboard have no detail.
+$('screen').addEventListener('click', e => { if (dragged && e.detail) e.stopPropagation(); }, true);
 
 // ---- manipulations ----------------------------------------------------
 

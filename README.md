@@ -48,6 +48,12 @@ A world pack is a folder of data. `worlds/demo` is a small complete example, and
 
 - **Size.** `"size": [1280, 800]` sets the resolution, and all coordinates count in those pixels. Every pack can have its own. From 640 pixels wide, pictures are scaled smoothly; smaller ones keep their hard pixels. The frame has the shape 16:10.
 - **Random codes.** `"random": {"dots.n": [1, 2, 3]}` picks a value for each playthrough. A rule's `"value": "{dots.n}"` accepts it, a picture named `dots_{n}` shows it, and a text can say it with `{dots.n}`.
+- **Leaning.** `"lean": {"steps": 3, "center": [640, 380]}` in a view lets the player lean three steps to each side, with buttons, the keys A and D, or a swipe. An object's entry in `show` can then have:
+  - `"lean": {"slide": -40}`: how the picture and its area move for each step to the right. `slide` is in pixels. `stretch` moves a point by that share of its distance from the center sideways, as a side wall needs, and `slant` by that share of its distance above or below it, as a floor needs. Layers without `lean` stay still.
+  - `"home": 2`: the position where the picture is in its drawn place, instead of the middle. `"home": "poster.spot"` takes it from a state, so it can be random.
+  - `"at": [1, 2, 3]`: the positions where it can be clicked. Use it for something that is hidden from elsewhere. An object can have several entries with different positions and clicks.
+
+  Leaning stays in the browser, so the server cannot check it, and a player who reads the traffic can find what is hidden this way.
 - **Conditions.** `"if": {"box.open": true}` tests an object's state. `{"same_as": "other.key"}` compares two states.
 - **Effects.** `set` a state, `add` to one within a range, `move` an object to `world`, `inventory` or `gone`, or `finish` the game.
 - **Travel.** `{"travel": "hall", "arrive": "with_lamp"}` takes the player to the pack in the folder `hall` beside this one. `arrive` is optional and names an entry under `"arrivals"` in that pack, which is a rule without a condition: `"with_lamp": {"then": [{"move": "lamp", "to": "inventory"}], "say": "arrive.lamp"}`. That is how an item gets from one world to another. Everything else stays behind, and each world keeps its state for a later visit.

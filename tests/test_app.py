@@ -359,6 +359,40 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.into / "pack").resolve(), first.resolve())
 
 
+class LeanTest(unittest.TestCase):
+    def load(self, change):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        pack = Path(folder.name) / "pack"
+        shutil.copytree(DEMO, pack)
+        data = json.loads((pack / "world.json").read_text())
+        change(data, data["objects"]["pillar"]["show"][0])
+        (pack / "world.json").write_text(json.dumps(data))
+        return World(pack)
+
+    def test_browser_learns_how_things_move(self):
+        world = self.load(lambda d, show: show.update(home="dots.n", at=[0, 1]))
+        state = world.new_state()
+        objects, views = world.visible(state, str)
+        show = objects["pillar"]["show"][0]
+        self.assertEqual(show["lean"], {"slide": -45, "home": state["objects"]["dots"]["n"]})
+        self.assertEqual((show["at"], views["room"]["lean"]["steps"]), ([0, 1], 2))
+        self.assertNotIn("lean", objects["door"]["show"][0])
+
+    def test_mistakes_are_refused(self):
+        for change in (lambda d, show: show.update(at=[3]),
+                       lambda d, show: show.update(home="dots.nothing"),
+                       lambda d, show: show.update(home="box.open"),
+                       lambda d, show: show.update(home=1.5),
+                       lambda d, show: show.update(lean={"slide": "far"}),
+                       lambda d, show: show.update(lean={"jump": 1}),
+                       lambda d, show: d["views"]["room"].pop("lean"),
+                       lambda d, show: d["views"]["room"].update(lean={"steps": 2}),
+                       lambda d, show: d["views"]["room"].update(lean={"steps": 0, "center": [1, 1]})):
+            with self.assertRaises(WorldError):
+                self.load(change)
+
+
 class TravelTest(unittest.TestCase):
     """Two copies of the demo: its door leads to a hall, where a lamp arrives with the player and the door leads back."""
 

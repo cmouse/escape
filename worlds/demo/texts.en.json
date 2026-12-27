@@ -1,6 +1,6 @@
 {
   "title": "Demo room",
-  "intro": "A plain room with a box, a door and a picture.",
+  "intro": "A plain room with a box, a door and a pillar.",
   "resume": "You are still in the demo room.",
   "finished": "You leave the demo room.",
   "view.room": "Room",
@@ -20,5 +20,7 @@
   "box.open": "The box opens.",
   "box.close": "You close the box.",
   "key.take": "You take the key.",
-  "door.open": "The door unlocks."
+  "door.open": "The door unlocks.",
+  "name.pillar": "pillar",
+  "look.pillar": "A plain pillar. It stands close to you."
 }

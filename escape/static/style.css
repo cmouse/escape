@@ -5,7 +5,7 @@ html,body{height:100%}
 body{margin:0;background:#23203b;color:var(--ink);font:22px/1.15 VT323,"Courier New",monospace;display:grid;place-items:center;align-content:center;overflow-x:clip;-webkit-tap-highlight-color:transparent}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 /* The width follows the height too, so the whole monitor fits a landscape window. */
-#monitor{width:min(100%,1340px,calc((100dvh - 190px)*16/10));min-width:min(100%,300px);background:var(--case);border:solid;border-width:6px;border-color:var(--case-hi) var(--case-lo) var(--case-lo) var(--case-hi);padding:14px}
+#monitor{width:min(100%,1340px,calc((100dvh - 200px)*16/10));min-width:min(100%,300px);background:var(--case);border:solid;border-width:6px;border-color:var(--case-hi) var(--case-lo) var(--case-lo) var(--case-hi);padding:14px}
 #screen{position:relative;aspect-ratio:16/10;background:#0b0a14;outline:6px solid #57504f;overflow:hidden;user-select:none}
 canvas{image-rendering:pixelated;display:block}
 #view{width:100%;height:100%}
@@ -21,6 +21,7 @@ canvas{image-rendering:pixelated;display:block}
 #spots .left{left:6px;bottom:6px}
 #spots .right{right:6px;bottom:6px}
 #spots .back{right:6px;bottom:6px}
+#spots .right~.back{right:62px}
 #spots .start{left:50%;translate:-50% 0;font-size:clamp(20px,3.4vw,32px);padding:4px 22px;white-space:nowrap}
 #label{position:absolute;left:50%;bottom:4px;translate:-50% 0;background:#0b0a14;color:var(--amber);padding:1px 10px;white-space:nowrap;pointer-events:none;z-index:3}
 #label:empty{display:none}
@@ -31,9 +32,14 @@ canvas{image-rendering:pixelated;display:block}
 #inv img{width:48px;height:40px;object-fit:contain;image-rendering:pixelated;display:block;margin:auto}
 #inv button[aria-pressed=true]{border-color:#d8413f;background:#4c4a80}
 #tools{display:flex;gap:6px;flex-wrap:wrap}
-#tools button{font:inherit;color:#23203b;background:var(--case-hi);border:3px solid;border-color:#fff var(--case-lo) var(--case-lo) #fff;min-height:44px;padding:0 12px;cursor:pointer}
-#tools button:active{border-color:var(--case-lo) #fff #fff var(--case-lo)}
-#tools button:disabled{opacity:.5;cursor:default}
+#tools button,#lean button{font:inherit;color:#23203b;background:var(--case-hi);border:3px solid;border-color:#fff var(--case-lo) var(--case-lo) #fff;min-height:44px;padding:0 12px;cursor:pointer}
+#tools button:active,#lean button:active{border-color:var(--case-lo) #fff #fff var(--case-lo)}
+#lean{grid-column:1/-1;display:flex;gap:12px;justify-content:center;align-items:center}
+#lean[hidden]{display:none}
+#lean button[aria-disabled=true]{opacity:.5;cursor:default}
+#lean-at{color:#23203b;letter-spacing:.25em;margin-right:-.25em}
+/* A sideways swipe leans. An up or down swipe still scrolls the page. */
+.leans,.leans *{touch-action:pan-y}
 button:focus-visible{outline:3px solid #9c2238;outline-offset:1px}
 .busy #screen{cursor:progress}
 dialog{background:var(--case);color:#23203b;border:6px solid;border-color:var(--case-hi) var(--case-lo) var(--case-lo) var(--case-hi);padding:14px 20px;font:inherit}

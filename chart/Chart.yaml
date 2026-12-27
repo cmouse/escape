@@ -2,5 +2,5 @@ apiVersion: v2
 name: escape
 description: A point-and-click escape game framework
 type: application
-version: 0.5.0
-appVersion: "0.5.0"
+version: 0.6.0
+appVersion: "0.6.0"
