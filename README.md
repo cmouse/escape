@@ -54,20 +54,22 @@ A world pack is a folder of data. `worlds/demo` is a small complete example, and
 The cluster pulls the framework image from `ghcr.io/cmouse/escape`, so no private registry is needed. The GitHub workflow in this repository builds and publishes it on every push to `main`. GitHub makes a new package private, so change its visibility to public once, in the package's settings. World packs are never part of the image.
 
 ```
-helm install escape chart --set world.name=mypack --set route.gateway.name=GATEWAY --set route.gateway.namespace=NAMESPACE
+helm install escape chart --namespace escape --create-namespace --set world.name=mypack --set route.host=escape.example.org
 ```
 
-Add `--set route.kind=HTTPRoute` if the gateway uses the Kubernetes Gateway API.
+The chart creates an Istio Gateway for that host on port 80. To use an existing gateway that already accepts the host, set `route.gateway.name` and `route.gateway.namespace`. For the Kubernetes Gateway API, also set `route.kind=HTTPRoute`.
 
 The pod waits until a world pack is on its volume. Copy one in, and rename it last so that the game never sees half a pack:
 
 ```
-POD=$(kubectl get pod -l app.kubernetes.io/instance=escape -o name | cut -d/ -f2)
-kubectl cp worlds/mypack $POD:/worlds/new -c world
-kubectl exec $POD -c world -- sh -c 'rm -rf /worlds/mypack && mv /worlds/new /worlds/mypack'
+POD=$(kubectl get pod -n escape -l app.kubernetes.io/instance=escape -o name)
+tar -C worlds/mypack -c . | kubectl exec -i -n escape $POD -c world -- sh -c \
+  'rm -rf /worlds/new && mkdir /worlds/new && tar -x --no-same-owner -C /worlds/new && rm -rf /worlds/mypack && mv /worlds/new /worlds/mypack'
 ```
 
-To replace the pack later, run `helm upgrade escape chart --reuse-values --set world.upload=true`, copy the pack as above, then upgrade again with `world.upload=false`. The game is offline in between.
+To replace the pack later, run `helm upgrade escape chart --namespace escape --reuse-values --set world.upload=true`, copy the pack as above, then upgrade again with `world.upload=false`. The game is offline in between.
+
+To run a newer build of the framework, restart the pod: `kubectl rollout restart deployment/escape -n escape`.
 
 An Apache in front of the Istio gateway must keep the host name:
 

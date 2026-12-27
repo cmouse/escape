@@ -1,15 +1,29 @@
 {{- with .Values.route }}
 {{- if .enabled }}
-{{- $name := required "Set route.gateway.name to your Istio gateway" .gateway.name }}
-{{- $namespace := required "Set route.gateway.namespace to the gateway's namespace" .gateway.namespace }}
 {{- if eq .kind "VirtualService" }}
+{{- if not .gateway.name }}
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: {{ $.Release.Name }}
+spec:
+  selector: {{- toYaml .gateway.selector | nindent 4 }}
+  servers:
+    - hosts: [{{ .host | quote }}]
+      port: {name: http, number: 80, protocol: HTTP}
+---
+{{- end }}
 apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:
   name: {{ $.Release.Name }}
 spec:
   hosts: [{{ .host | quote }}]
-  gateways: ["{{ $namespace }}/{{ $name }}"]
+{{- if .gateway.name }}
+  gateways: ["{{ .gateway.namespace | default $.Release.Namespace }}/{{ .gateway.name }}"]
+  {{- else }}
+  gateways: ["{{ $.Release.Namespace }}/{{ $.Release.Name }}"]
+  {{- end }}
   http:
     - route:
         - destination:
@@ -23,7 +37,8 @@ metadata:
 spec:
   hostnames: [{{ .host | quote }}]
   parentRefs:
-    - {name: {{ $name }}, namespace: {{ $namespace }}}
+    - name: {{ required "Set route.gateway.name to an existing gateway" .gateway.name }}
+      namespace: {{ .gateway.namespace | default $.Release.Namespace }}
   rules:
     - backendRefs:
         - {name: {{ $.Release.Name }}, port: {{ $.Values.service.port }}}

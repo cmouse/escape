@@ -24,10 +24,13 @@ service:
 route:
   enabled: true
   kind: VirtualService    # or HTTPRoute, when the gateway uses the Kubernetes Gateway API
-  host: escape.cmouse.fi
+  host: escape.example.org
   gateway:
-    name: ""              # required
-    namespace: ""         # required
+    # Name an existing gateway that accepts the host above. When empty, the chart creates its own
+    # Istio Gateway for it, on plain HTTP port 80 of the ingress pods that match the selector.
+    name: ""
+    namespace: ""
+    selector: {istio: ingressgateway}
 
 resources:
   requests: {cpu: 50m, memory: 64Mi}
