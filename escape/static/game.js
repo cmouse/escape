@@ -44,8 +44,8 @@ let lastFrame = '';
 function draw() {
   if (!game) return;
   const layers = [{ frames: [game.views[view].background], x: 0, y: 0 }, ...shown().filter(s => s.image).map(s => ({ ...s.image, lean: s.lean }))];
-  const now = calm.matches ? 0 : performance.now();
-  const list = layers.map(l => [picture(l.frames[l.frames.length > 1 ? Math.floor(now / l.ms) % l.frames.length : 0]), l.x, l.y, shift(l, leaning)]);
+  const now = performance.now();
+  const list = layers.map(l => [picture(l.frames[l.frames.length > 1 && (l.always || !calm.matches) ? Math.floor(now / l.ms) % l.frames.length : 0]), l.x, l.y, shift(l, leaning)]);
   // Load all frames of a loop at once, so it does not flicker the first time round.
   layers.forEach(l => l.frames.forEach(picture));
   const ready = list.filter(([img]) => img.complete && img.naturalWidth);
