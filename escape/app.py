@@ -16,7 +16,7 @@ STATIC = Path(__file__).parent / "static"
 COOKIE = "playthrough"
 MAX_BODY = 16 * 1024
 KEEP_CHANGES = 200    # a browser further behind than this gets the whole world
-KEEP_ACTIONS = 500    # ids remembered to recognise repeated requests
+KEEP_ACTIONS = 50     # ids remembered to recognise repeated requests
 KEEP_SECONDS = 48 * 3600   # a game is deleted this long after the last action
 
 

@@ -266,7 +266,7 @@ class AppTest(unittest.TestCase):
             self.b.post("/api/exchange", {"since": 0, "actions": [{"id": f"{self.b.n}-{i}", "do": "use", "object": "dots"} for i in range(10)]})
             self.b.n += 1
         with self.app.store.transaction() as db:
-            self.assertEqual(db.execute("SELECT count(*) FROM action").fetchone()[0], 500)
+            self.assertEqual(db.execute("SELECT count(*) FROM action").fetchone()[0], 50)
         with mock.patch("escape.app.KEEP_CHANGES", 1):
             answer = self.solve()[1]
         self.assertIn("world", answer)
