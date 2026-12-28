@@ -102,6 +102,7 @@ class World:
                 self._check_lean(show, f"object {name}", need)
                 for variant in show.get("images", []):
                     self._check_condition(variant.get("if"), f"object {name}", need)
+                    need(variant.get("always", True) is True, f"object {name}: always can only be true")
                     for frame in variant.get("frames", []):
                         for picture in self._pictures(name, frame, need):
                             need(picture in self.sprites, f"object {name}: missing image {picture}")
@@ -288,7 +289,7 @@ class World:
             if image and image.get("frames"):
                 frames = [f.format(**own) for f in image["frames"]]
                 box = self.sprites[frames[0]]
-                out["image"] = {"frames": [url(f) for f in frames], "x": box["x"], "y": box["y"], "ms": image.get("ms", 200)}
+                out["image"] = {"frames": [url(f) for f in frames], "x": box["x"], "y": box["y"], "ms": image.get("ms", 200), **({"always": True} if image.get("always") else {})}
             click = self._pick(show.get("click", [{"do": "use"}]), state)
             if show.get("area") and click:
                 out["area"] = show["area"]
