@@ -34,6 +34,7 @@ POST /api/exchange
 - New games are limited to 10 per hour for each address.
 - A journey to another world changes everything at once: the answer replaces the objects, the `views` and the `place`.
 - After 5 wrong codes in a minute a lock jams: it refuses every code until the minute has passed.
+- A new game opens with a black screen, where the title "Escape" fades in and then gives way to the first view. A click, Enter, space or Escape skips it. A game in which something has already changed resumes straight in its view.
 - There are no saved games. Each game is kept for 48 hours after the player's last action and then deleted. The browser's cookie holds only a random token and lives equally long.
 - When a world changes, games whose state still fits it go on. The others are deleted, and their players start again.
 
