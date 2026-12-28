@@ -120,6 +120,8 @@ ProxyPass        / http://GATEWAY-ADDRESS/
 ProxyPassReverse / http://GATEWAY-ADDRESS/
 ```
 
+The game takes the player's address from `X-Forwarded-For`, for the limit on new games and for the access log. The chart's value `proxies` says how many proxies in front add to that header, and the default 2 fits Apache and the Istio gateway. If the log shows a proxy's address, the number is wrong or a proxy does not add its entry. Do not set it too high, because players could then forge their address.
+
 ## Licence
 
 GNU Affero General Public License, version 3 only. See `LICENSE`. The font VT323 is under the SIL Open Font License, see `escape/static/VT323-LICENSE.txt`.

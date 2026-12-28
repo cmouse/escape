@@ -2,6 +2,7 @@
 """The web application: a plain WSGI app, so any Python web server can run it."""
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import mimetypes
@@ -55,6 +56,7 @@ class App:
     def __call__(self, env, start_response):
         headers = [("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "same-origin"),
                    ("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")]
+        env["escape.player"] = self._ip(env)   # for the access log, see start.sh
         try:
             status, kind, body, extra = self._route(env)
         except Refused as no:
@@ -126,8 +128,11 @@ class App:
     def _ip(self, env):
         """The player's address. Each trusted proxy adds one entry at the end of X-Forwarded-For."""
         chain = [part.strip() for part in env.get("HTTP_X_FORWARDED_FOR", "").split(",")]
-        if self.proxies and len(chain) >= self.proxies and chain[-self.proxies]:
-            return chain[-self.proxies]
+        if self.proxies and len(chain) >= self.proxies:
+            try:
+                return str(ipaddress.ip_address(chain[-self.proxies].partition("%")[0]))
+            except ValueError:
+                pass
         return env.get("REMOTE_ADDR", "")
 
     # ---- the API --------------------------------------------------------
