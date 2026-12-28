@@ -4,7 +4,7 @@
     tar -C worlds/mypack -c . | python3 -m escape.install mypack --into /worlds
 
 The pack is checked before it is used. Every version gets a folder of its own, and the pack's name is a
-link to the newest one, so a running game keeps the version it started with. Old versions are never deleted.
+link to the newest one, so a running game keeps the version it started with. escape.clean deletes old versions.
 """
 import argparse
 import os

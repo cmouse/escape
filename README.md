@@ -109,7 +109,7 @@ A broken pack is refused, and the old version stays in use. If one pack leads to
 
 ### Updates and games in progress
 
-Games in progress survive a restart, and an update too if they still fit the new version. They are in an SQLite file on a volume of their own, which must not be a network file system such as NFS. Switching to another pack ends them. Every version stays on the volume as `mypack@DATE`, and `mypack` is a link to the one in use. `ls -l /worlds` shows which one that is, so keep it if you delete others to save space.
+Games in progress survive a restart, and an update too if they still fit the new version. They are in an SQLite file on a volume of their own, which must not be a network file system such as NFS. Switching to another pack ends them. Each version is a folder `mypack@DATE` on the volume, and `mypack` is a link to the one in use. Every time the pod starts, it deletes old versions and keeps two of each pack: the one in use and the one before it.
 
 An Apache in front of the Istio gateway must keep the host name:
 

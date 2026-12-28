@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from escape.app import App
+from escape.clean import clean
 from escape.fetch import FetchError, fetch, main as fetch_main
 from escape.install import install
 from escape.world import World, WorldError
@@ -362,6 +363,15 @@ class InstallTest(unittest.TestCase):
         install(self.archive(), "pack", self.into)
         self.assertTrue((self.into / "pack").is_symlink())
         self.assertEqual(len(list(self.into.glob("pack@before-*"))), 1)
+
+    def test_cleaning_keeps_the_version_in_use_and_the_one_before(self):
+        shutil.copytree(DEMO, self.into / "pack")
+        made = [install(self.archive(), "pack", self.into).name for _ in range(3)]
+        other = install(self.archive(), "other", self.into).name
+        (self.into / "pack@mine").mkdir()
+        self.assertEqual(len(list(clean(self.into))), 2)
+        self.assertEqual({p.name for p in self.into.iterdir()}, {"pack", *made[1:], "other", other, "pack@mine"})
+        self.assertEqual((self.into / "pack").resolve().name, made[2])
 
     def test_broken_pack_and_bad_names_change_nothing(self):
         first = install(self.archive(), "pack", self.into)

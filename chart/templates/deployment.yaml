@@ -27,8 +27,8 @@ spec:
         runAsUser: 10001
         fsGroup: 10001
         seccompProfile: {type: RuntimeDefault}
-      {{- if $source.repository }}
       initContainers:
+        {{- if $source.repository }}
         # The only container that sees the token. If GitHub cannot be reached, the packs on the volume stay in use.
         - name: fetch
           image: {{ $image }}
@@ -52,7 +52,20 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: worlds, mountPath: /worlds}
-      {{- end }}
+        {{- end }}
+        # Deletes old versions of the packs before the game starts. The game starts even if this fails.
+        - name: clean
+          image: {{ $image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [sh, -c, 'python3 -m escape.clean "$1" || true', clean]
+          args: [{{ printf "--keep=%s" $world | quote }}]
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: worlds, mountPath: /worlds}
       containers:
         # Waits until its world pack is on the volume, then runs the game.
         - name: escape
