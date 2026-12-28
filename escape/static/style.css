@@ -51,6 +51,14 @@ dialog h2{margin:0 0 10px;font-size:28px;font-weight:400;text-align:center}
 dialog button{font:inherit;color:#23203b;background:var(--case-hi);border:3px solid;border-color:#fff var(--case-lo) var(--case-lo) #fff;min-height:44px;padding:0 14px;cursor:pointer}
 dialog .row{display:flex;gap:10px;justify-content:center;margin-top:14px}
 #source{margin:8px;font-size:18px}#source a{color:#9aaed6}
+/* The black screen a new game starts from. It is there before the script runs, so that the room never shows first. */
+#opening{position:fixed;inset:0;z-index:10;background:#000;display:grid;place-items:center}
+#opening p{margin:0;opacity:0;font-size:clamp(64px,14vw,180px);letter-spacing:.2em;margin-right:-.2em}
+#opening.title p,#opening.out p{animation:title 1.5s .8s both}
+@keyframes title{from{opacity:0}to{opacity:1}}
+#opening.out{opacity:0;visibility:hidden;pointer-events:none;transition:opacity 2s,visibility 2s}
+#opening.off{display:none}
+@media(scripting:none){#opening{display:none}}
 @media(prefers-reduced-motion:no-preference){#view.cut{animation:cut .25s steps(4)}@keyframes cut{from{opacity:0}}}
 @media(max-width:700px){
  body{font-size:20px;place-items:start center}

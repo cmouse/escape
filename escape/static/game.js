@@ -67,6 +67,13 @@ setInterval(draw, 80);
 
 function say(text) { if (text) $('msg').textContent = text; }
 
+/** What the text box says about the object in the player's hand. */
+const holding = () => held ? `You hold the ${world[held].name}. Click something to use it there.` : '';
+
+/** Tells about a problem, also when the opening still hides the page. */
+let problem = '';        // stays until the server answers again
+function trouble(text) { problem = text; curtain('off'); say(text); }
+
 function refresh() {
   if (held && world[held]?.location !== 'inventory') { held = null; label(''); }
   if (!game.views[view]) view = game.place.start;
@@ -97,7 +104,7 @@ function refresh() {
     place($('spots'), [b]);
   } else place($('spots'), [...spots, ...nav]);
   place($('inv'), game.place.finished ? [] : Object.entries(world).filter(([, o]) => o.location === 'inventory').map(([id, o]) => {
-    const b = button(`inv ${id}`, o.name, '', () => { held = held === id ? null : id; refresh(); label(''); say(held ? `You hold the ${o.name}. Click something to use it there.` : `You put the ${o.name} away.`); });
+    const b = button(`inv ${id}`, o.name, '', () => { held = held === id ? null : id; refresh(); label(''); say(holding() || `You put the ${o.name} away.`); });
     b.title = o.name;
     b.setAttribute('aria-pressed', String(held === id));
     if (!b.firstChild) b.append(Object.assign(new Image(), { src: o.icon, alt: '' }));
@@ -141,6 +148,45 @@ function go(to) {
   canvas.classList.remove('cut'); void canvas.offsetWidth; canvas.classList.add('cut');
   label('');
   refresh();
+  // The old text was about the view the player left. An action that opened this one gets its answer later.
+  $('msg').textContent = problem || holding();
+}
+
+// ---- the opening ------------------------------------------------------
+
+/** The black screen over the page: '' is plain black, 'title' shows the title, 'out' fades away and 'off' is gone. */
+let focused = null;
+function curtain(state) {
+  const covers = state === '' || state === 'title', monitor = $('monitor');
+  if (covers && !monitor.inert) focused = document.activeElement;
+  if (covers && $('lock').open) $('lock').close('cancel');
+  $('opening').className = state;
+  monitor.inert = covers;
+  // The keyboard focus cannot stay under the curtain, so it comes back afterwards.
+  if (!covers) { focused?.focus(); focused = null; }
+}
+
+/** Shows the title, then starts to fade into the room. A click, Enter, space or Escape skips the wait. */
+async function opening() {
+  const listening = new AbortController();
+  curtain('title');
+  await Promise.race([pause(5.5), new Promise(skip => {
+    // The second half of a double-click on "Play again" is not a skip, and neither is a key held down.
+    $('opening').addEventListener('click', e => { if (e.detail < 2) skip(); }, listening);
+    addEventListener('keydown', e => {
+      if (e.repeat || !['Enter', ' ', 'Escape'].includes(e.key)) return;
+      e.preventDefault();
+      // Held down, the key would go on to press the button that gets the focus back.
+      const held = new AbortController();
+      addEventListener('keydown', e => { if (e.repeat) e.preventDefault(); }, held);
+      addEventListener('keyup', () => held.abort(), held);
+      skip();
+    }, listening);
+  })]);
+  listening.abort();
+  // Give a slow connection a while to bring the pictures of the room.
+  for (let i = 0; i < 50 && !lastFrame; i++) await pause(.1);
+  curtain('out');
 }
 
 // ---- leaning ----------------------------------------------------------
@@ -176,7 +222,7 @@ $('b-left').onclick = () => leanTo(lean - 1);
 $('b-right').onclick = () => leanTo(lean + 1);
 addEventListener('keydown', e => {
   const step = { a: -1, d: 1 }[e.key.toLowerCase()];
-  if (step && game && !e.ctrlKey && !e.metaKey && !e.altKey && !$('lock').open) leanTo(lean + step);
+  if (step && game && !e.ctrlKey && !e.metaKey && !e.altKey && !$('lock').open && !$('monitor').inert) leanTo(lean + step);
 });
 
 // Dragging the picture leans too. A press that moved is not a click.
@@ -246,14 +292,14 @@ async function post(path, body) {
       answer = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       data = await answer.json();
     } catch {
-      say('The connection is lost. Trying again...');
+      trouble('The connection is lost. Trying again...');
       await pause(Math.min(10, 2 ** tries));
       continue;
     }
-    if (answer.ok) return data;
+    if (answer.ok) { problem = ''; return data; }
     if (answer.status === 429 || answer.status >= 500) {
       const wait = data.wait ?? Math.min(10, 2 ** tries);
-      if (wait > 3) say(`${data.error} Trying again in ${wait < 90 ? `${Math.ceil(wait)} seconds` : `${Math.ceil(wait / 60)} minutes`}.`);
+      if (wait > 3) trouble(`${data.error} Trying again in ${wait < 90 ? `${Math.ceil(wait)} seconds` : `${Math.ceil(wait / 60)} minutes`}.`);
       await pause(wait);
       continue;
     }
@@ -269,12 +315,15 @@ async function send() {
   try {
     while (queue.length || restarting) {
       if (restarting) {
+        curtain('');
         update(await post('api/restart', {}));
         // Whatever was clicked before the new game arrived belonged to the old one.
         queue = [];
         restarting = false;
         held = null;
+        lastFrame = '';
         go(game.place.start);
+        await opening();
         say(game.place.texts.intro);
         continue;
       }
@@ -291,7 +340,7 @@ async function send() {
     queue = [];
     restarting = false;
     if (err.status === 401) location.reload();
-    else say(`Something went wrong: ${err.message}`);
+    else trouble(`Something went wrong: ${err.message}`);
   } finally {
     sending = false;
     document.body.classList.remove('busy');
@@ -362,8 +411,9 @@ try {
   try { saved = localStorage.getItem('view'); } catch { /* fine without it */ }
   view = game.revision && game.views[saved] ? saved : game.place.start;
   update(game);
+  if (game.revision) curtain('off'); else await opening();
   say(game.revision ? game.place.texts.resume : game.place.texts.intro);
   if (game.place.finished) end();
 } catch (err) {
-  say(`The game could not start: ${err.message}`);
+  trouble(`The game could not start: ${err.message}`);
 }
